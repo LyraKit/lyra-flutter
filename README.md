@@ -65,7 +65,8 @@ can't carry its settings in its address, so theme, read-only and language are se
 
 ## The example
 
-`example/` is an app with a native toolbar, Save, read-only and dark switches and a picture picker stand-in. Copy the
+`example/` is an app with a native toolbar, Save, read-only and dark switches and a picture picker stand-in, written
+for current Flutter (3.50 or later: it uses the `material_ui` package; the package itself works from Flutter 3.38). Copy the
 host page into it first (`dart run tool/copy_host_page.dart [folder]`; by default the Lyra repository's
 `packages/lyra-webview/dist/host/`), then `flutter run`. Its integration test runs on an Android emulator or device
 as an instrumentation test:
