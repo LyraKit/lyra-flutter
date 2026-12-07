@@ -38,6 +38,7 @@ class LyraEditor extends StatefulWidget {
     this.onReady,
     this.onChanged,
     this.onFocusChanged,
+    this.onHeightChanged,
     this.onCaret,
     this.onError,
     this.onPickImage,
@@ -56,7 +57,8 @@ class LyraEditor extends StatefulWidget {
   /// ready, before requests made earlier through the controller.
   final Object? initialData;
 
-  /// The format of [initialData], of change events and of `getData`. Changing it reloads the page.
+  /// The format of [initialData], of change events and of `getData`. Changing it reloads the page (keeping the
+  /// document; as for [label], [showToolbar] and [growWithContent], not on an iOS asset page, which can't take it).
   final LyraFormat format;
 
   /// Whether the editor is read-only.
@@ -87,6 +89,9 @@ class LyraEditor extends StatefulWidget {
 
   /// The editor gained or lost focus.
   final void Function(bool focused)? onFocusChanged;
+
+  /// The editor's height changed, in CSS pixels (also `controller.contentHeight`).
+  final void Function(double height)? onHeightChanged;
 
   /// The caret moved (with [growWithContent] only).
   final void Function(LyraCaret caret)? onCaret;
@@ -131,6 +136,9 @@ class _LyraEditorState extends State<LyraEditor> {
 
   /// The controller the widget made, when the app gave none.
   LyraEditorController? _ownController;
+
+  /// The document read from the page before a reload, set on the reloaded page instead of [LyraEditor.initialData].
+  Object? _carried;
 
   /// The page the WebView was told to load (its query included), for telling the host page from other navigation.
   Uri? _loaded;
@@ -189,10 +197,11 @@ class _LyraEditorState extends State<LyraEditor> {
     return NavigationDecision.prevent;
   }
 
-  /// Whether [uri] is the host page itself (its query and fragment aside).
+  /// Whether [uri] is the host page the widget loaded, with the same settings (its fragment aside): a link to the same
+  /// page with another query would reload the editor.
   bool _isHostPage(Uri uri) {
     final loaded = _loaded;
-    if (loaded != null) return uri.scheme == loaded.scheme && uri.host == loaded.host && uri.path == loaded.path;
+    if (loaded != null) return uri.removeFragment().toString() == loaded.removeFragment().toString();
     // An asset page loaded with loadFlutterAsset: a file URL ending in the asset's key.
     return uri.scheme == 'file' && uri.path.endsWith('/${widget.hostPage.key}');
   }
@@ -202,6 +211,7 @@ class _LyraEditorState extends State<LyraEditor> {
         onReady: _onReady,
         onChanged: (change) => widget.onChanged?.call(change),
         onFocusChanged: (focused) => widget.onFocusChanged?.call(focused),
+        onHeightChanged: (height) => widget.onHeightChanged?.call(height),
         onCaret: (caret) => widget.onCaret?.call(caret),
         onError: _report,
         onPickImage: widget.onPickImage,
@@ -212,7 +222,9 @@ class _LyraEditorState extends State<LyraEditor> {
   /// The page is ready: the initial document goes first, then (where the address could not carry them) the settings,
   /// then the app hears it.
   void _onReady(LyraReadyInfo info) {
-    final data = widget.initialData;
+    // After a reload the document the old page had, else the initial one.
+    final data = _carried ?? widget.initialData;
+    _carried = null;
     if (data != null) _send(_controller.setData(data, format: widget.format));
     if (_loaded == null) {
       if (widget.theme != LyraTheme.auto) _send(_controller.setTheme(widget.theme));
@@ -258,13 +270,33 @@ class _LyraEditorState extends State<LyraEditor> {
         old.label != widget.label ||
         old.showToolbar != widget.showToolbar ||
         old.growWithContent != widget.growWithContent;
-    if (reload) {
-      unawaited(_load());
+    // An iOS asset page can't take these settings at all: reloading it would change nothing.
+    final unchangeable = _isIosAssetPage && old.hostPage == widget.hostPage;
+    if (reload && !unchangeable) {
+      unawaited(_reloadKeepingDocument());
       return;
     }
     if (old.readOnly != widget.readOnly) _send(_controller.setReadOnly(widget.readOnly));
     if (old.theme != widget.theme) _send(_controller.setTheme(widget.theme));
-    if (old.language != widget.language && widget.language != null) _send(_controller.setLocale(widget.language!));
+    // Null is the editor's default language, English.
+    if (old.language != widget.language) _send(_controller.setLocale(widget.language ?? 'en'));
+  }
+
+  /// Whether the host page is an asset loaded without its address settings (iOS, where `loadFlutterAsset` can't carry
+  /// a query).
+  bool get _isIosAssetPage => widget.hostPage.url == null && defaultTargetPlatform != TargetPlatform.android;
+
+  /// Reloads the page with the new settings, keeping the document: read from the old page (in the new format, edits
+  /// still waiting for their change event included) and set on the new one when it is ready.
+  Future<void> _reloadKeepingDocument() async {
+    if (_controller.isReady) {
+      try {
+        _carried = (await _controller.getData(format: widget.format)).data;
+      } on LyraBridgeError catch (error) {
+        _report(error);
+      }
+    }
+    if (mounted) await _load();
   }
 
   @override

@@ -63,4 +63,16 @@ app's integration test). Not tested on iOS yet (it can't be run on the machine L
 can't carry its settings in its address, so theme, read-only and language are sent once the page is ready, and
 `format`, `showToolbar: false`, `label` and `growWithContent` need a page served by URL (`LyraHostPage.url`).
 
+## The example
+
+`example/` is an app with a native toolbar, Save, read-only and dark switches and a picture picker stand-in. Copy the
+host page into it first (`dart run tool/copy_host_page.dart [folder]`; by default the Lyra repository's
+`packages/lyra-webview/dist/host/`), then `flutter run`. Its integration test runs on an Android emulator or device
+as an instrumentation test:
+
+```bash
+cd example/android
+./gradlew app:connectedDebugAndroidTest -Ptarget=$PWD/../integration_test/editor_test.dart
+```
+
 The protocol and the platforms' examples: [WebView bridge](https://lyra.stellahq.com/docs/webview/).

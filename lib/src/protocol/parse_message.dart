@@ -112,7 +112,8 @@ LyraErrorInfo _readError(Object? value) {
   if (code is! String || code.isEmpty || code.length > 64) {
     throw const LyraBridgeError(LyraErrorCode.invalidMessage, 'An error needs a code of 1–64 characters');
   }
-  if (message != null && (message is! String || message.length > 1000)) {
+  // Present means a string: JSON null is refused, as the page refuses it.
+  if (value.containsKey('message') && (message is! String || message.length > 1000)) {
     throw const LyraBridgeError(LyraErrorCode.invalidMessage, "An error's message is a string of at most 1000 characters");
   }
   return LyraErrorInfo(code, (message as String?) ?? '');

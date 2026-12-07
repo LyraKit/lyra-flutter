@@ -278,11 +278,15 @@ void main() {
       controller.receive(event('change', {'source': 1}));
       controller.receive(event('focus', {}));
       controller.receive(event('height', {'height': 'tall'}));
+      controller.receive('{"v":1,"type":"event","event":"height","data":{"height":1e999}}');
+      controller.receive(event('height', {'height': -1}));
+      controller.receive(event('caret', {'top': -5, 'bottom': 3}));
       controller.receive(event('caret', null));
       controller.receive(event('commandState', {'commands': {'bold': {'enabled': 'yes'}}}));
       controller.receive(event('error', {}));
       controller.receive(event('somethingNew', {'x': 1}));
-      expect(errors.map((e) => e.code), ['tooLarge', ...List.filled(7, 'invalidMessage')]);
+      expect(errors.map((e) => e.code), ['tooLarge', ...List.filled(10, 'invalidMessage')]);
+      expect(controller.contentHeight, isNull);
       expect(errors.first.message, 'pickImage: too big');
       expect(controller.isReady, isFalse);
     });
@@ -406,6 +410,28 @@ void main() {
         {'code': 'tooLarge', 'message': 'over quota'},
         {'code': 'unknownMethod', 'message': 'The app does not answer shareDocument'},
       ]);
+    });
+
+    test('an answer after the page reloaded through the same channel is not sent to the new page', () async {
+      final picked = Completer<List<LyraImage>?>();
+      connect(LyraHandlers(onPickImage: (_) => picked.future));
+      controller.receive(request('p1', 'pickImage', {'accept': ['image/png'], 'multiple': false}));
+      await settle();
+      // The widget reconnects the same channel object when its page reloads; the new page numbers from p1 again.
+      connect(LyraHandlers(onResolveAsset: (_) => Completer<String?>().future));
+      controller.receive(request('p1', 'resolveAsset', {'assetId': 'a'}));
+      picked.complete([const LyraImage.asset('photos/1')]);
+      await settle();
+      expect(channel.sent, isEmpty);
+    });
+
+    test('an answer longer than the page accepts becomes a tooLarge error', () async {
+      controller = LyraEditorController(limits: const LyraLimits(maxMessageLength: 300));
+      connect(LyraHandlers(onResolveAsset: (_) => 'https://x.test/${'a' * 400}.png'));
+      controller.receive(request('p1', 'resolveAsset', {'assetId': 'a'}));
+      await settle();
+      expect(channel.last['ok'], isFalse);
+      expect((channel.last['error'] as Map<String, Object?>)['code'], 'tooLarge');
     });
 
     test('an answer after the page reloaded is not sent to the new page', () async {

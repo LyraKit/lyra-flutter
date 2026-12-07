@@ -1,0 +1,27 @@
+name: lyra_editor_example
+description: "The lyra_editor example: the editor with a native toolbar, Save, read-only and theme switches and a picture picker stand-in."
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  lyra_editor:
+    path: ../
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  # The WebView bridge's host page: copied in by `dart run tool/copy_host_page.dart` (git-ignored).
+  assets:
+    - assets/lyra/

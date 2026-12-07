@@ -5,8 +5,9 @@ version: 0.71.0
 publish_to: none
 
 environment:
-  sdk: ^3.14.0
-  flutter: ">=3.35.0"
+  # What webview_flutter 4.14 needs; CI checks the package on this Flutter (3.38).
+  sdk: ^3.10.0
+  flutter: ">=3.38.0"
 
 dependencies:
   flutter:

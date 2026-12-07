@@ -1,5 +1,9 @@
 import 'lyra_options.dart';
 
+/// Whether [value] is a length in CSS pixels the app can lay out: a finite number, 0 or more (`1e999` decodes as
+/// infinity, which would break a `SizedBox`).
+bool isCssLength(Object? value) => value is num && value.isFinite && value >= 0;
+
 /// The state of one editor command, for a native toolbar: whether it can run now, whether it is on (Bold in bold
 /// text), its name in the editor's language and its shortcut.
 final class LyraCommandState {
@@ -88,7 +92,7 @@ final class LyraReadyInfo {
     final commands = json['commands'] == null ? const <String, LyraCommandState>{} : LyraCommandState.mapFromJson(json['commands']);
     final height = json['height'];
     if (format == null || language is! String || commands == null) return null;
-    if ((version != null && version is! String) || (editor != null && editor is! String) || (height != null && height is! num)) return null;
+    if ((version != null && version is! String) || (editor != null && editor is! String) || (height != null && !isCssLength(height))) return null;
     return LyraReadyInfo(
       format: format,
       language: language,
@@ -145,8 +149,8 @@ final class LyraCaret {
     if (json is! Map<String, Object?>) return null;
     final top = json['top'];
     final bottom = json['bottom'];
-    if (top is! num || bottom is! num) return null;
-    return LyraCaret(top.toDouble(), bottom.toDouble());
+    if (!isCssLength(top) || !isCssLength(bottom)) return null;
+    return LyraCaret((top as num).toDouble(), (bottom as num).toDouble());
   }
 }
 

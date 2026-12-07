@@ -130,7 +130,7 @@ void main() {
     });
 
     test('malformed errors', () {
-      for (final error in ['{"code":""}', '{"code":"${'c' * 65}"}', '{"code":1}', '{"code":"x","message":2}', '{"code":"x","message":"${'m' * 1001}"}', '{"code":"x","stack":"s"}', '"failed"']) {
+      for (final error in ['{"code":""}', '{"code":"${'c' * 65}"}', '{"code":1}', '{"code":"x","message":2}', '{"code":"x","message":"${'m' * 1001}"}', '{"code":"x","stack":"s"}', '{"code":"x","message":null}', '"failed"']) {
         expectRefused('{"v":1,"type":"reply","id":"a","ok":false,"error":$error}', LyraErrorCode.invalidMessage);
       }
     });

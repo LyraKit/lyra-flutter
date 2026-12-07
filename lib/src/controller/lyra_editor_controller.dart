@@ -75,6 +75,10 @@ class LyraEditorController extends ChangeNotifier {
   /// Requests made before the page was ready, in order.
   final Queue<_Pending> _queue = Queue();
 
+  /// The page load now connected: counted up by every [connect], so an answer worked out for an earlier page (which
+  /// numbered its requests from `p1` too) is never sent to a reloaded one.
+  int _page = 0;
+
   /// The number of the last request id (`n1`, `n2`…).
   int _lastId = 0;
 
@@ -216,6 +220,7 @@ class LyraEditorController extends ChangeNotifier {
   void connect(LyraChannel channel, LyraHandlers handlers) {
     if (_disposed) return;
     _failSent('The page was reloaded');
+    _page++;
     _channel = channel;
     _handlers = handlers;
     if (_ready || _focused) {
@@ -232,6 +237,7 @@ class LyraEditorController extends ChangeNotifier {
   void disconnect(LyraChannel channel) {
     if (!identical(channel, _channel)) return;
     _channel = null;
+    _page++;
     _handlers = const LyraHandlers();
     _failSent('The editor went away');
     if (_ready || _focused) {
@@ -268,7 +274,7 @@ class LyraEditorController extends ChangeNotifier {
       case LyraReply():
         _onReply(message);
       case LyraRequest():
-        unawaited(_answer(message, _channel!));
+        unawaited(_answer(message, _page));
     }
   }
 
@@ -328,8 +334,8 @@ class LyraEditorController extends ChangeNotifier {
       case 'height':
         final data = event.data;
         final height = data is Map<String, Object?> ? data['height'] : null;
-        if (height is! num) return malformed();
-        _height = height.toDouble();
+        if (!isCssLength(height)) return malformed();
+        _height = (height as num).toDouble();
         _handlers.onHeightChanged?.call(_height!);
         notifyListeners();
       case 'caret':
@@ -358,8 +364,9 @@ class LyraEditorController extends ChangeNotifier {
   // ------------------------------------------------------------------ the page's requests
 
   /// Answers one of the page's requests from the hooks; a hook that throws is answered with an error. The answer goes
-  /// only to the page that asked ([channel]).
-  Future<void> _answer(LyraRequest request, LyraChannel channel) async {
+  /// only to the page load that asked ([page]), and one longer than the page accepts becomes a `tooLarge` error (the
+  /// page would drop it unread and wait for an answer until its own timeout).
+  Future<void> _answer(LyraRequest request, int page) async {
     LyraReply reply;
     try {
       reply = LyraReply.success(request.id, await _resolve(request));
@@ -368,7 +375,11 @@ class LyraEditorController extends ChangeNotifier {
     } catch (error) {
       reply = LyraReply.failure(request.id, LyraErrorInfo(LyraErrorCode.failed, _short('${request.method}: $error')));
     }
-    if (!_disposed && identical(channel, _channel)) _reply(reply);
+    if (_disposed || page != _page) return;
+    if (reply.ok && reply.encode().length > limits.maxMessageLength) {
+      reply = LyraReply.failure(request.id, LyraErrorInfo(LyraErrorCode.tooLarge, '${request.method}: the answer is longer than ${limits.maxMessageLength} characters'));
+    }
+    _reply(reply);
   }
 
   /// The result of one of the page's requests.
