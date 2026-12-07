@@ -1,0 +1,19 @@
+name: lyra_editor
+description: "The Lyra editor in a Flutter app: a LyraEditor widget over the Lyra WebView bridge, with its value, changes, read-only, theme, commands and the app's own photo picker."
+version: 0.71.0
+# Distributed from this GitLab instance's mirror repository by git URL and tag, never pub.dev.
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.35.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  webview_flutter: ^4.14.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
