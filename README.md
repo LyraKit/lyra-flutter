@@ -3,7 +3,7 @@
 The Lyra editor in a Flutter app: one widget, `LyraEditor`, shows the editor in a WebView and a
 `LyraEditorController` drives it from Dart: the document, changes, read-only, theme and language, commands for a
 toolbar of your own, and your own photo picker and picture storage. Underneath is the WebView bridge's host page
-(`@stella/lyra-webview`, protocol version 1); the package adds no editor code of its own. Android and iOS, over
+(`@lyrakit/webview`, protocol version 1); the package adds no editor code of its own. Android and iOS, over
 `webview_flutter`.
 
 ## Install
@@ -19,7 +19,7 @@ dependencies:
 ```
 
 Copy the host page into your app's assets (`index.html` and `lyra-webview-host.js` from
-`node_modules/@stella/lyra-webview/dist/host/`, or from the GitLab release) and list the folder:
+`node_modules/@lyrakit/webview/dist/host/`, or from the GitLab release) and list the folder:
 
 ```yaml
 flutter:

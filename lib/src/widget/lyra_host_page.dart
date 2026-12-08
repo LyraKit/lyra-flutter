@@ -1,7 +1,7 @@
 import '../model/lyra_options.dart';
 
 /// Where the WebView bridge's host page is: one of the app's Flutter assets ([LyraHostPage.asset], the usual way:
-/// copy `index.html` and `lyra-webview-host.js` from `@stella/lyra-webview/host/` into the app's assets) or a URL the
+/// copy `index.html` and `lyra-webview-host.js` from `@lyrakit/webview/host/` into the app's assets) or a URL the
 /// app serves it at ([LyraHostPage.url]).
 final class LyraHostPage {
   /// The host page as the Flutter asset [key], such as `assets/lyra/index.html` (its script next to it, listed in the
