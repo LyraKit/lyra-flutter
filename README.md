@@ -14,7 +14,7 @@ The package is not on pub.dev: depend on the mirror repository by git URL and th
 dependencies:
   lyra_editor:
     git:
-      url: https://git.goudzwaard.dev/stella/lyra-flutter.git
+      url: https://git.goudzwaard.dev/lyrakit/flutter.git
       ref: v0.71.0
 ```
 
