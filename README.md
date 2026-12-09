@@ -76,4 +76,4 @@ cd example/android
 ./gradlew app:connectedDebugAndroidTest -Ptarget=$PWD/../integration_test/editor_test.dart
 ```
 
-The protocol and the platforms' examples: [WebView bridge](https://lyra.stellahq.com/docs/webview/).
+The protocol and the platforms' examples: [WebView bridge](https://docs.lyrakit.dev/webview/).
