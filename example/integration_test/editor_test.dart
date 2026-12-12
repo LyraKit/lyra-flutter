@@ -59,7 +59,7 @@ bool hasPicture(Object? node) =>
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('the editor on a real Android WebView', (tester) async {
+  testWidgets('the editor on a real platform WebView', (tester) async {
     final controller = LyraEditorController();
     final errors = <LyraBridgeError>[];
     await tester.pumpWidget(LyraExampleApp(controller: controller, onError: errors.add));

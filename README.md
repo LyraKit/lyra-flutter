@@ -59,8 +59,8 @@ button after it runs.
 ## Status
 
 Tested with unit tests (the protocol, the controller with a stand-in channel) and on the Android emulator (the example
-app's integration test). Not tested on iOS yet (it can't be run on the machine Lyra is built on). On iOS an asset page
-can't carry its settings in its address, so theme, read-only and language are sent once the page is ready, and
+app's integration test); the same integration test passes on a real Android phone (Pixel 10 Pro XL) and on the iOS
+Simulator (iOS 27.2, WKWebView). On iOS an asset page can't carry its settings in its address, so theme, read-only and language are sent once the page is ready, and
 `format`, `showToolbar: false`, `label` and `growWithContent` need a page served by URL (`LyraHostPage.url`).
 
 ## The example
