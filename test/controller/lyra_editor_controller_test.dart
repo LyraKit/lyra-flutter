@@ -73,7 +73,7 @@ void main() {
 
   setUp(() {
     channel = FakeChannel();
-    controller = LyraEditorController(requestTimeout: const Duration(milliseconds: 200));
+    controller = LyraEditorController();
     errors = [];
   });
 
@@ -150,6 +150,9 @@ void main() {
     });
 
     test('time out, also while waiting for the page', () async {
+      // Short for this test only: on a busy CI runner the others' replies can take longer than that.
+      controller.dispose();
+      controller = LyraEditorController(requestTimeout: const Duration(milliseconds: 50));
       connect();
       await expectLater(controller.focus(), throwsA(isA<LyraBridgeError>().having((e) => e.code, 'code', 'timeout')));
       controller.receive(readyEvent());
