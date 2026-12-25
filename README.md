@@ -17,6 +17,9 @@ dependencies:
     path: ../lyra_editor
 ```
 
+It has a little native code for Android and iOS, so stop your app and build it again after adding it. An iOS app that uses
+Swift Package Manager needs Flutter 3.41 or later.
+
 Copy the host page into your app's assets (`index.html` and `lyra-webview-host.js` from
 `node_modules/@lyrakit/webview/dist/host/`) and list the folder:
 
@@ -50,13 +53,25 @@ Requests made before the page is ready wait for it. Every request fails with a `
 `destroyed`, or the page's own error code); nothing the page sends is thrown into the app: malformed messages go to
 `onError`. The WebView never leaves the host page: a followed link goes to `onOpenLink`.
 
+A host page that can't be loaded (a file not listed in the assets, no network, a server that answers with an error) goes
+to `onError` too, and requests then fail at once. To try again, show the editor with another `key`. When iOS ends the
+page's process to free memory, the editor loads it again with the last known document and tells `onError`.
+
+A controller drives one editor at a time. Changes come a moment after the typing, so when your app replaces an editor
+(another note, another `key`) or removes it, read the document with `getData()` first: a change that was still waiting is
+not delivered to an editor that is gone.
+
+Pictures given as bytes (`LyraImage.bytes`) may have 10 MiB each and about 15 MiB together. When the user may pick several
+photos, store them first and return them as `LyraImage.asset`.
+
 `licenseKey` takes your licence key. An asset page (`LyraHostPage.asset`) has no host and needs none; a page served by URL
 needs a key that lists the URL's host.
 
 A toolbar of your own: `controller.watchCommands(['bold', 'italic'])`, then build buttons from
 `controller.commands` (a `ChangeNotifier`, so a `ListenableBuilder` rebuilds them). Give each button the command's
-`label` as its name and `active` / `enabled` as its state (`Semantics(toggled:, enabled:)`), and leave focus on the
-button after it runs.
+`label` as its name and `active` / `enabled` as its state (`Semantics(toggled:, enabled:, onTap:)`), and leave focus on the
+button after it runs. `controller.focus()` brings the user back to the text: it takes the focus from your own text field
+and opens the on-screen keyboard for the editor.
 
 ## Status
 
@@ -72,7 +87,7 @@ for current Flutter (3.50 or later: it uses the `material_ui` package; the packa
 host page into it first (`dart run tool/copy_host_page.dart [folder]`; by default the Lyra repository's
 `packages/lyra-webview/dist/host/`), then `flutter run`. `flutter test` in `example/`
 runs its widget tests; its integration test runs on an Android emulator or device
-as an instrumentation test:
+as an instrumentation test (`focus_test.dart` next to it checks that `controller.focus()` takes the focus from a text field):
 
 ```bash
 cd example/android

@@ -19,6 +19,12 @@ class FakeChannel implements LyraChannel {
     sent.add(jsonDecode(message) as Map<String, Object?>);
   }
 
+  @override
+  Future<void> focus() async {
+    if (failWith != null) throw failWith!;
+    sent.add({'focus': 'the WebView'});
+  }
+
   /// The last message sent.
   Map<String, Object?> get last => sent.last;
 }
@@ -59,6 +65,7 @@ void main() {
       channel,
       LyraHandlers(
         onReady: handlers.onReady,
+        onDocument: handlers.onDocument,
         onChanged: handlers.onChanged,
         onFocusChanged: handlers.onFocusChanged,
         onHeightChanged: handlers.onHeightChanged,
@@ -184,6 +191,47 @@ void main() {
       controller.receive(readyEvent());
       channel.failWith = StateError('gone');
       await expectLater(controller.focus(), throwsA(isA<LyraBridgeError>().having((e) => e.code, 'code', 'failed')));
+    });
+
+    test('focus gives the WebView the focus first', () async {
+      connect();
+      controller.receive(readyEvent());
+      controller.focus().ignore();
+      await settle();
+      expect(channel.sent, [{'focus': 'the WebView'}, containsPair('method', 'focus')]);
+    });
+
+    test('fail at once while the page can\'t be loaded, until another is connected or it gets ready after all', () async {
+      final failure = throwsA(isA<LyraBridgeError>().having((e) => e.message, 'message', 'offline'));
+      connect();
+      final waiting = expectLater(controller.getData(), failure);
+      controller.fail(FakeChannel(), const LyraBridgeError('failed', 'of another page'));
+      controller.fail(channel, const LyraBridgeError('failed', 'offline'));
+      await waiting;
+      await expectLater(controller.getData(), failure);
+      connect();
+      controller.setReadOnly(true).ignore();
+      controller.receive(readyEvent());
+      await settle();
+      expect(channel.last['method'], 'setReadOnly');
+      controller.fail(channel, const LyraBridgeError('failed', 'offline'));
+      expect(controller.isReady, isFalse);
+      controller.receive(readyEvent());
+      controller.setReadOnly(false).ignore();
+      await settle();
+      expect(channel.last['params'], {'readOnly': false});
+    });
+
+    test('insertImages refuses pictures that are too large together', () async {
+      controller = LyraEditorController(limits: const LyraLimits(maxMessageLength: 400, maxImageBytes: 200));
+      connect();
+      controller.receive(readyEvent());
+      final picture = LyraImage.bytes(name: 'a.png', type: 'image/png', bytes: Uint8List(200));
+      await expectLater(
+        controller.insertImages([picture, picture]),
+        throwsA(isA<LyraBridgeError>().having((e) => e.code, 'code', 'tooLarge').having((e) => e.message, 'message', contains('300 bytes together'))),
+      );
+      expect(channel.sent, isEmpty);
     });
 
     test('fail when the params are not JSON or too long', () async {
@@ -328,6 +376,35 @@ void main() {
       expect(channel.last, {'v': 1, 'type': 'reply', 'id': 'p1', 'ok': false, 'error': {'code': 'invalidMessage', 'message': 'The key "extra" is not part of the protocol'}});
     });
 
+    test('onDocument hears the document from changes, setData and getData, but no HTML of a JSON editor', () async {
+      final known = <(Object?, LyraFormat)>[];
+      connect(LyraHandlers(onDocument: (document) => known.add((document.data, document.format))));
+      controller.receive(readyEvent());
+      controller.receive(event('change', {'source': 'input', 'empty': false, 'data': {'type': 'doc'}}));
+      controller.receive(event('change', {'source': 'input', 'empty': false}));
+      controller.setData('<p>a</p>').ignore();
+      expect(known, hasLength(1), reason: 'the page has not taken it yet');
+      controller.receive(ok('n1', null));
+      controller.setData('refused').ignore();
+      controller.receive(failed('n2', 'invalidParams', 'refused'));
+      controller.getData(format: LyraFormat.html).ignore();
+      controller.receive(ok('n3', {'data': '<p>b</p>', 'format': 'html'}));
+      controller.getData().ignore();
+      controller.receive(ok('n4', {'data': {'type': 'doc', 'content': <Object?>[]}, 'format': 'json'}));
+      expect(known.map((document) => document.$2), [LyraFormat.json, LyraFormat.html, LyraFormat.json]);
+      expect(known.map((document) => document.$1), [{'type': 'doc'}, '<p>a</p>', {'type': 'doc', 'content': <Object?>[]}]);
+    });
+
+    test('messages from another channel than the connected one are ignored', () {
+      connect();
+      controller.receive(readyEvent(), from: FakeChannel());
+      expect(controller.isReady, isFalse);
+      expect(controller.isConnectedTo(FakeChannel()), isFalse);
+      controller.receive(readyEvent(), from: channel);
+      expect(controller.isReady, isTrue);
+      expect(controller.isConnectedTo(channel), isTrue);
+    });
+
     test('messages without a connected page are ignored', () {
       controller.receive(readyEvent());
       expect(controller.isReady, isFalse);
@@ -386,6 +463,17 @@ void main() {
       controller.receive(request(3, 'pickImage', {'accept': ['image/png'], 'multiple': false}));
       await settle();
       expect(channel.sent.map((m) => (m['error'] as Map<String, Object?>)['code']), ['invalidParams', 'invalidParams', 'tooLarge']);
+    });
+
+    test('pickImage refuses pictures that are each allowed, but too large together', () async {
+      final photo = LyraImage.bytes(name: 'a.jpg', type: 'image/jpeg', bytes: Uint8List(4 * 1000 * 1000));
+      connect(LyraHandlers(onPickImage: (_) => [photo, photo, photo, photo]));
+      controller.receive(request(1, 'pickImage', {'accept': ['image/jpeg'], 'multiple': true}));
+      await settle();
+      expect(channel.last['error'], {
+        'code': 'tooLarge',
+        'message': 'Pictures given as bytes may have at most about 15728640 bytes together; give stored pictures instead (LyraImage.asset)',
+      });
     });
 
     test('upload is answered from onUpload', () async {

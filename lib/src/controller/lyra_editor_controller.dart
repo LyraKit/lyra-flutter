@@ -17,6 +17,13 @@ import '../protocol/parse_message.dart';
 /// An asset id as the page accepts it.
 final RegExp _assetId = RegExp(r'^[\w.:/@+=~-]{1,256}$');
 
+/// A copy of the JSON value [value]: the app may change the document it gave or was given.
+Object? _copyJson(Object? value) => switch (value) {
+      Map<String, Object?>() => {for (final MapEntry(:key, :value) in value.entries) key: _copyJson(value)},
+      List<Object?>() => [for (final item in value) _copyJson(item)],
+      _ => value,
+    };
+
 /// A request waiting for its reply (or, before the page is ready, to be sent).
 final class _Pending {
   /// A request for [method] with [params], settled through [completer], failed by [timer] when no reply comes.
@@ -30,6 +37,9 @@ final class _Pending {
 
   /// Settles the caller's future.
   final Completer<Object?> completer;
+
+  /// The document a `setData` sent, as it was then.
+  LyraData? document;
 
   /// Fails the request when no reply comes in time; started when the request is made.
   Timer? timer;
@@ -87,6 +97,9 @@ class LyraEditorController extends ChangeNotifier {
 
   /// Whether [dispose] was called.
   bool _disposed = false;
+
+  /// Why the connected page can't answer ([fail]), or null when it can.
+  LyraBridgeError? _failure;
 
   /// What the page said when it became ready.
   LyraReadyInfo? _readyInfo;
@@ -153,7 +166,8 @@ class LyraEditorController extends ChangeNotifier {
     return states;
   }
 
-  /// Moves focus to the editing area (the WebView must have the platform's focus too; the widget gives it).
+  /// Moves focus to the editing area. The WebView gets the app's focus first ([LyraChannel.focus]), so a text field
+  /// that had it loses it, and the on-screen keyboard types in the editor.
   Future<void> focus() => _request('focus', const {});
 
   /// Makes the editor read-only or editable.
@@ -170,8 +184,10 @@ class LyraEditorController extends ChangeNotifier {
   Future<void> setLicenseKey(String? key) => _request('setLicenseKey', {'key': key});
 
   /// Inserts [images] at the selection; returns how many went in (pictures of a type the editor doesn't accept are
-  /// left out).
+  /// left out). Bytes may have about 15 MiB together ([LyraLimits]), else the request fails with `tooLarge`: give
+  /// stored pictures instead ([LyraImage.asset]).
   Future<int> insertImages(List<LyraImage> images) async {
+    _checkImages(images);
     final result = await _request('insertImage', {'images': images.map((image) => image.toJson()).toList()});
     final inserted = result is Map<String, Object?> ? result['inserted'] : null;
     return inserted is int ? inserted : 0;
@@ -180,6 +196,7 @@ class LyraEditorController extends ChangeNotifier {
   /// Sends a request (or queues it until the page is ready) and waits for its result.
   Future<Object?> _request(String method, Map<String, Object?> params) {
     if (_disposed) return Future.error(const LyraBridgeError(LyraErrorCode.destroyed, 'The controller was disposed'));
+    if (_failure case final failure?) return Future.error(failure);
     final pending = _Pending(method, params, Completer<Object?>());
     pending.timer = Timer(requestTimeout, () {
       _queue.remove(pending);
@@ -209,11 +226,30 @@ class LyraEditorController extends ChangeNotifier {
       pending.fail(LyraBridgeError(LyraErrorCode.tooLarge, '${pending.method}: the request is longer than ${limits.maxMessageLength} characters'));
       return;
     }
+    if (pending.method == 'setData') pending.document = _documentOf(pending.params);
     _sent[id] = pending;
-    channel.send(text).catchError((Object error) {
+    unawaited(_transmit(channel, text, id, pending));
+  }
+
+  /// The document in the [params] of a `setData`. Without a format the page takes a string as HTML, an object as JSON.
+  LyraData _documentOf(Map<String, Object?> params) {
+    final data = params['data'];
+    return LyraData(_copyJson(data), LyraFormat.parse(params['format']) ?? (data is String ? LyraFormat.html : LyraFormat.json));
+  }
+
+  /// Sends [text] (for `focus`, once the WebView has the app's focus); when [channel] can't take it, [pending] fails.
+  Future<void> _transmit(LyraChannel channel, String text, String id, _Pending pending) async {
+    try {
+      if (pending.method == 'focus') {
+        await channel.focus();
+        // The page went away meanwhile.
+        if (!_sent.containsKey(id)) return;
+      }
+      await channel.send(text);
+    } catch (error) {
       _sent.remove(id);
       pending.fail(LyraBridgeError(LyraErrorCode.failed, '${pending.method} could not be sent: $error'));
-    });
+    }
   }
 
   // ------------------------------------------------------------------ connection
@@ -227,11 +263,8 @@ class LyraEditorController extends ChangeNotifier {
     _page++;
     _channel = channel;
     _handlers = handlers;
-    if (_ready || _focused) {
-      _ready = false;
-      _focused = false;
-      notifyListeners();
-    }
+    _failure = null;
+    _notReady();
   }
 
   /// Replaces the handlers (the widget was rebuilt with other callbacks). A disposed controller takes none.
@@ -245,12 +278,37 @@ class LyraEditorController extends ChangeNotifier {
     _channel = null;
     _page++;
     _handlers = const LyraHandlers();
+    _failure = null;
     _failSent('The editor went away');
-    if (_ready || _focused) {
-      _ready = false;
-      _focused = false;
-      if (!_disposed) notifyListeners();
+    _notReady();
+  }
+
+  /// Whether [channel] is the page connected now: a controller drives one page at a time.
+  bool isConnectedTo(LyraChannel channel) => !_disposed && identical(channel, _channel);
+
+  /// The page behind [channel] could not be loaded: the requests that wait for it fail with [error], and later ones too,
+  /// until a page is connected again (or this one gets ready after all).
+  void fail(LyraChannel channel, LyraBridgeError error) {
+    if (!isConnectedTo(channel)) return;
+    _failure = error;
+    final waiting = [..._sent.values, ..._queue];
+    _sent.clear();
+    _queue.clear();
+    for (final pending in waiting) {
+      pending.fail(error);
     }
+    _notReady();
+  }
+
+  /// The page is not ready or focused any more. Listeners hear it right after: the widget connects and disconnects while
+  /// Flutter builds, when they may not rebuild.
+  void _notReady() {
+    if (!_ready && !_focused) return;
+    _ready = false;
+    _focused = false;
+    scheduleMicrotask(() {
+      if (!_disposed) notifyListeners();
+    });
   }
 
   /// Fails every request sent to the page (not the queued ones) with `destroyed`.
@@ -263,9 +321,10 @@ class LyraEditorController extends ChangeNotifier {
   }
 
   /// Takes one message from the page (the widget calls it with what the page's `LyraNative.postMessage` sends).
-  /// Malformed messages go to `onError`, and a malformed request is answered with its error.
-  void receive(String raw) {
-    if (_disposed || _channel == null) return;
+  /// Malformed messages go to `onError`, and a malformed request is answered with its error. A message [from] another
+  /// channel than the connected one is dropped: it comes from the page of an editor that was replaced.
+  void receive(String raw, {LyraChannel? from}) {
+    if (_disposed || _channel == null || (from != null && !identical(from, _channel))) return;
     final LyraMessage message;
     try {
       message = parseLyraMessage(raw, limits);
@@ -292,10 +351,20 @@ class LyraEditorController extends ChangeNotifier {
       return;
     }
     if (reply.ok) {
+      final document = pending.document ?? (pending.method == 'getData' ? _documentRead(reply.result) : null);
+      if (document != null) _handlers.onDocument?.call(document);
       pending.succeed(reply.result);
     } else {
       pending.fail(LyraBridgeError(reply.error!.code, reply.error!.message));
     }
+  }
+
+  /// The document in a `getData` answer; null for HTML from an editor that works in JSON, and for a malformed answer.
+  LyraData? _documentRead(Object? result) {
+    if (result is! Map<String, Object?> || result['data'] == null) return null;
+    final format = LyraFormat.parse(result['format']);
+    if (format == null || (format == LyraFormat.html && _readyInfo?.format != LyraFormat.html)) return null;
+    return LyraData(_copyJson(result['data']), format);
   }
 
   /// Handles an event: updates the state and calls the handlers. Unknown events are ignored (a newer page may send
@@ -307,6 +376,7 @@ class LyraEditorController extends ChangeNotifier {
         final info = LyraReadyInfo.fromJson(event.data);
         if (info == null) return malformed();
         _ready = true;
+        _failure = null;
         _readyInfo = info;
         _commands = Map.unmodifiable(info.commands);
         _height = info.height ?? _height;
@@ -322,6 +392,7 @@ class LyraEditorController extends ChangeNotifier {
       case 'change':
         final change = LyraChange.fromJson(event.data);
         if (change == null) return malformed();
+        if (change.data != null) _handlers.onDocument?.call(LyraData(_copyJson(change.data), _readyInfo?.format ?? LyraFormat.json));
         _handlers.onChanged?.call(change);
       case 'commandState':
         final data = event.data;
@@ -440,15 +511,23 @@ class LyraEditorController extends ChangeNotifier {
     }
   }
 
-  /// Refuses an answer with too many pictures or too large ones before it is encoded.
+  /// Refuses too many pictures, too large ones, or more bytes together than one message can carry, before they are
+  /// encoded.
   void _checkImages(List<LyraImage> images) {
     if (images.length > limits.maxImages) {
       throw LyraBridgeError(LyraErrorCode.invalidParams, 'At most ${limits.maxImages} pictures at once');
     }
-    for (final image in images) {
-      if (image is LyraFileImage && image.bytes.length > limits.maxImageBytes) {
+    var characters = 0;
+    for (final image in images.whereType<LyraFileImage>()) {
+      if (image.bytes.length > limits.maxImageBytes) {
         throw LyraBridgeError(LyraErrorCode.tooLarge, 'A picture may have at most ${limits.maxImageBytes} bytes');
       }
+      // Base64: 4 characters for every 3 bytes.
+      characters += (image.bytes.length + 2) ~/ 3 * 4;
+    }
+    if (characters > limits.maxMessageLength) {
+      throw LyraBridgeError(LyraErrorCode.tooLarge,
+          'Pictures given as bytes may have at most about ${limits.maxMessageLength ~/ 4 * 3} bytes together; give stored pictures instead (LyraImage.asset)');
     }
   }
 

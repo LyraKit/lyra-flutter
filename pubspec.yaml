@@ -13,6 +13,9 @@ dependencies:
   flutter:
     sdk: flutter
   webview_flutter: ^4.14.1
+  # For the identifiers of its native WebViews, which the package's native code (android/, ios/) gives the focus.
+  webview_flutter_android: ^4.12.0
+  webview_flutter_wkwebview: ^3.25.1
 
 dev_dependencies:
   flutter_test:
@@ -20,3 +23,12 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   # The widget tests' stand-in WebView.
   webview_flutter_platform_interface: ^2.15.0
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: dev.lyrakit.lyra_editor
+        pluginClass: LyraEditorPlugin
+      ios:
+        pluginClass: LyraEditorPlugin

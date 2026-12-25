@@ -8,7 +8,8 @@ final class LyraLimits {
     this.maxImages = 20,
   });
 
-  /// The longest message, in UTF-16 code units (as JavaScript counts a string's length).
+  /// The longest message, in UTF-16 code units (as JavaScript counts a string's length). Pictures given as bytes travel
+  /// in one message as base64, so together they may have about three quarters of it: 15 MiB.
   final int maxMessageLength;
 
   /// The deepest nesting of objects and arrays in a message.

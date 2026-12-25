@@ -12,7 +12,8 @@ sealed class LyraImage {
   /// type (default `image/png`).
   const factory LyraImage.asset(String assetId, {String? url, String? type}) = LyraAssetImage;
 
-  /// A picture's bytes (at most 10 MiB), with a file [name] and an image [type] such as `image/jpeg`.
+  /// A picture's bytes, with a file [name] and an image [type] such as `image/jpeg`: at most 10 MiB, and about 15 MiB
+  /// for all pictures given together.
   const factory LyraImage.bytes({required String name, required String type, required Uint8List bytes}) = LyraFileImage;
 
   /// The picture as the page reads it.
@@ -65,7 +66,8 @@ final class LyraPickOptions {
   /// The accepted image types, such as `image/png`; pictures of other types are left out.
   final List<String> accept;
 
-  /// Whether more than one picture may be picked.
+  /// Whether more than one picture may be picked: at most 20. Return several photos as stored pictures
+  /// ([LyraImage.asset]), as bytes may have only about 15 MiB together.
   final bool multiple;
 }
 

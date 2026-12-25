@@ -101,7 +101,9 @@ class LyraEditor extends StatefulWidget {
   /// The caret moved (with [growWithContent] only).
   final void Function(LyraCaret caret)? onCaret;
 
-  /// A message could not be read or answered, or a setting could not be sent.
+  /// A message could not be read or answered, a setting could not be sent, the host page could not be loaded (to try
+  /// again, show an editor with another [key]), or iOS ended the page's process to free memory (the widget then loads
+  /// the page again with the last known document, at most three times a minute).
   final void Function(LyraBridgeError error)? onError;
 
   /// Insert image: the app's photo picker (see `LyraHandlers.onPickImage`).
@@ -131,6 +133,26 @@ class LyraEditor extends StatefulWidget {
   State<LyraEditor> createState() => _LyraEditorState();
 }
 
+/// How far the host page is.
+enum _PageState {
+  /// Told to load, not ready yet.
+  loading,
+
+  /// Its editor is ready.
+  ready,
+
+  /// It could not be loaded; the WebView may show an error page of its own.
+  failed,
+}
+
+/// The script that says whether the host page's own script is missing: the page asks for it, but it never ran.
+const String _scriptCheck =
+    "document.readyState === 'complete' && document.querySelector('script[src*=\"lyra-webview-host.js\"]') && !window.LyraWebView ? 'missing' : 'there'";
+
+/// The codes iOS gives a load that was cancelled (NSURLErrorCancelled) or interrupted by the app (WebKit's 102), which
+/// is no failure. Android's codes are other numbers, and it reports no cancelled loads.
+const Set<int> _cancelledCodes = {-999, 102};
+
 /// The state of a [LyraEditor]: the WebView, its channel and the controller's connection.
 class _LyraEditorState extends State<LyraEditor> {
   /// The WebView's controller.
@@ -142,8 +164,31 @@ class _LyraEditorState extends State<LyraEditor> {
   /// The controller the widget made, when the app gave none.
   LyraEditorController? _ownController;
 
-  /// The document read from the page before a reload, set on the reloaded page instead of [LyraEditor.initialData].
-  Object? _carried;
+  /// The document as last known, set on a page that starts again instead of [LyraEditor.initialData]; null before the
+  /// editor had one.
+  LyraData? _known;
+
+  /// Whether the page has a later document than [_known], which was too large to be sent.
+  bool _knownBehind = false;
+
+  /// Whether the document is being read before a reload.
+  bool _reading = false;
+
+  /// How far the host page is.
+  _PageState _page = _PageState.loading;
+
+  /// Whether the page shown still belongs to the controller the widget had before: what it says is dropped until the
+  /// next page starts.
+  bool _stale = false;
+
+  /// Runs from the start, to tell when [_restarts] were.
+  final Stopwatch _clock = Stopwatch()..start();
+
+  /// When the page was loaded again because its process ended, in the last minute.
+  final List<Duration> _restarts = [];
+
+  /// The focus node around the WebView; the platform view's own node is below it.
+  final FocusNode _focus = FocusNode(debugLabel: 'LyraEditor', canRequestFocus: false, skipTraversal: true);
 
   /// The page the WebView was told to load (its query included), for telling the host page from other navigation.
   Uri? _loaded;
@@ -155,25 +200,36 @@ class _LyraEditorState extends State<LyraEditor> {
   void initState() {
     super.initState();
     _webView = WebViewController();
-    _channel = WebViewLyraChannel(_webView);
+    _channel = WebViewLyraChannel(_webView, onFocus: _focusWebView, isReadOnly: () => widget.readOnly);
     _controller.connect(_channel, _handlers());
     _controller.addListener(_onControllerChanged);
     unawaited(_setUp());
   }
 
-  /// Configures the WebView and loads the host page.
+  /// Whether the controller drives this widget's page: false once the widget is gone or another editor took it.
+  bool get _connected => mounted && _controller.isConnectedTo(_channel);
+
+  /// Configures the WebView and loads the host page; stops when the widget goes away meanwhile.
   Future<void> _setUp() async {
     try {
       await _webView.setJavaScriptMode(JavaScriptMode.unrestricted);
-      await _webView.addJavaScriptChannel(lyraChannelName, onMessageReceived: (message) => _controller.receive(message.message));
+      if (!mounted) return;
+      await _webView.addJavaScriptChannel(lyraChannelName, onMessageReceived: (message) {
+        if (_connected && !_stale) _controller.receive(message.message, from: _channel);
+      });
+      if (!mounted) return;
       await _webView.setNavigationDelegate(NavigationDelegate(
-        onPageStarted: (_) => _controller.connect(_channel, _handlers()),
+        onPageStarted: (_) => _onPageStarted(),
+        onPageFinished: (_) => unawaited(_checkScript()),
         onNavigationRequest: _onNavigationRequest,
+        onWebResourceError: _onWebResourceError,
+        onHttpError: _onHttpError,
       ));
-      await _load();
     } catch (error) {
-      _report(LyraBridgeError(LyraErrorCode.failed, 'The host page could not be loaded: $error'));
+      _loadFailed('$error');
+      return;
     }
+    if (mounted) await _load();
   }
 
   /// Loads the host page with the widget's settings in its address (on iOS, an asset page can't carry them: the
@@ -181,17 +237,98 @@ class _LyraEditorState extends State<LyraEditor> {
   Future<void> _load() async {
     final settings = widget.pageSettings;
     final page = widget.hostPage;
-    if (page.url != null) {
-      _loaded = settings.apply(page.url!);
-      return _webView.loadRequest(_loaded!);
+    // A page that failed keeps failing requests; now they may wait for the new one.
+    if (_page == _PageState.failed && _connected) _controller.connect(_channel, _handlers());
+    _page = _PageState.loading;
+    try {
+      if (page.url != null) {
+        _loaded = settings.apply(page.url!);
+        return await _webView.loadRequest(_loaded!);
+      }
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        // Android serves Flutter assets at file:///android_asset/flutter_assets/, and keeps a query on such a URL.
+        _loaded = settings.apply(Uri.parse('file:///android_asset/flutter_assets/${page.key}'));
+        return await _webView.loadRequest(_loaded!);
+      }
+      _loaded = null;
+      return await _webView.loadFlutterAsset(page.key!);
+    } catch (error) {
+      _loadFailed('$error');
     }
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      // Android serves Flutter assets at file:///android_asset/flutter_assets/, and keeps a query on such a URL.
-      _loaded = settings.apply(Uri.parse('file:///android_asset/flutter_assets/${page.key}'));
-      return _webView.loadRequest(_loaded!);
+  }
+
+  /// A page starts: connect it, unless it is the WebView's own error page, or another editor has the controller by now.
+  void _onPageStarted() {
+    if (!_connected || _page == _PageState.failed) return;
+    _page = _PageState.loading;
+    _stale = false;
+    _controller.connect(_channel, _handlers());
+  }
+
+  /// Something was not loaded, or the page's process ended (iOS says both here). Only the page itself counts, and only
+  /// while it loads: a picture that is not found is the document's business.
+  void _onWebResourceError(WebResourceError error) {
+    if (error.errorType == WebResourceErrorType.webContentProcessTerminated) return _onProcessEnded();
+    if (error.isForMainFrame == false || _cancelledCodes.contains(error.errorCode)) return;
+    _loadFailed(error.description.isEmpty ? 'error ${error.errorCode}' : error.description);
+  }
+
+  /// A server answered with an error. Android tells it of everything the page asks for, with the address; iOS only of the
+  /// page, without one.
+  void _onHttpError(HttpResponseError error) {
+    final uri = error.request?.uri;
+    if (uri == null || _isHostPage(uri)) _loadFailed('HTTP ${error.response?.statusCode}');
+  }
+
+  /// The page has loaded: without its script it would stay blank and never say so.
+  Future<void> _checkScript() async {
+    if (!_connected || _page != _PageState.loading) return;
+    try {
+      final answer = await _webView.runJavaScriptReturningResult(_scriptCheck);
+      if ('$answer'.contains('missing')) _loadFailed('its script lyra-webview-host.js is missing or did not run');
+    } catch (_) {
+      // The page is gone already, or shows something that runs no scripts: nothing to tell from that.
     }
-    _loaded = null;
-    return _webView.loadFlutterAsset(page.key!);
+  }
+
+  /// The host page could not be loaded, because of [why]: tell the app once, and let no request wait for it.
+  void _loadFailed(String why) {
+    if (!_connected || _page != _PageState.loading) return;
+    _page = _PageState.failed;
+    final error = LyraBridgeError(LyraErrorCode.failed, 'The host page could not be loaded: $why');
+    _controller.fail(_channel, error);
+    _report(error);
+  }
+
+  /// iOS ended the process that showed the page, and the page with it: load it again (it gets the last known document
+  /// when it is ready), and tell the app. A page that keeps ending is left after a few times.
+  void _onProcessEnded() {
+    if (!_connected) return;
+    final now = _clock.elapsed;
+    _restarts.removeWhere((at) => now - at > const Duration(minutes: 1));
+    if (_restarts.length < 3) {
+      _restarts.add(now);
+      _controller.connect(_channel, _handlers());
+      unawaited(_load());
+      _report(const LyraBridgeError(LyraErrorCode.failed, "The editor's web process ended; the page is loaded again with the last known document"));
+      return;
+    }
+    _page = _PageState.failed;
+    const error = LyraBridgeError(LyraErrorCode.failed, "The editor's web process keeps ending; the page is not loaded again");
+    _controller.fail(_channel, error);
+    _report(error);
+  }
+
+  /// Gives the WebView Flutter's focus, so a text field of the app loses it and the keyboard.
+  Future<void> _focusWebView() async {
+    final view = _focus.descendants.firstOrNull;
+    if (view == null) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    } else {
+      view.requestFocus();
+    }
+    // Flutter moves the focus, and tells the platform, in a microtask.
+    await Future<void>.value();
   }
 
   /// Lets the WebView load only the host page; anything else (a followed link) goes to [LyraEditor.onOpenLink].
@@ -214,24 +351,30 @@ class _LyraEditorState extends State<LyraEditor> {
   /// The handlers the controller calls, from the widget's current callbacks.
   LyraHandlers _handlers() => LyraHandlers(
         onReady: _onReady,
+        onDocument: (document) {
+          _known = document;
+          _knownBehind = false;
+        },
         onChanged: (change) => widget.onChanged?.call(change),
         onFocusChanged: (focused) => widget.onFocusChanged?.call(focused),
         onHeightChanged: (height) => widget.onHeightChanged?.call(height),
         onCaret: (caret) => widget.onCaret?.call(caret),
-        onError: _report,
+        onError: (error) {
+          if (error.code == LyraErrorCode.tooLarge) _knownBehind = true;
+          _report(error);
+        },
         onPickImage: widget.onPickImage,
         onUpload: widget.onUpload,
         onResolveAsset: widget.onResolveAsset,
       );
 
-  /// The page is ready: the licence key and the initial document go first, then (where the address could not carry
-  /// them) the settings, then the app hears it.
+  /// The page is ready: the licence key and the document (the last known one, else the initial one) go first, then
+  /// (where the address could not carry them) the settings, then the app hears it.
   void _onReady(LyraReadyInfo info) {
+    _page = _PageState.ready;
     if (widget.licenseKey != null) _send(_controller.setLicenseKey(widget.licenseKey));
-    // After a reload the document the old page had, else the initial one.
-    final data = _carried ?? widget.initialData;
-    _carried = null;
-    if (data != null) _send(_controller.setData(data, format: widget.format));
+    final document = _known ?? LyraData(widget.initialData, widget.format);
+    if (document.data case final data?) _send(_controller.setData(data, format: document.format));
     if (_loaded == null) {
       if (widget.theme != LyraTheme.auto) _send(_controller.setTheme(widget.theme));
       if (widget.readOnly) _send(_controller.setReadOnly(true));
@@ -246,8 +389,10 @@ class _LyraEditorState extends State<LyraEditor> {
     unawaited(request.catchError((Object error) => _report(error is LyraBridgeError ? error : LyraBridgeError(LyraErrorCode.failed, '$error'))));
   }
 
-  /// Gives [error] to [LyraEditor.onError].
-  void _report(LyraBridgeError error) => widget.onError?.call(error);
+  /// Gives [error] to [LyraEditor.onError], unless the widget is gone.
+  void _report(LyraBridgeError error) {
+    if (mounted) widget.onError?.call(error);
+  }
 
   /// The controller's state changed: rebuild when the widget follows the editor's height.
   void _onControllerChanged() {
@@ -266,10 +411,15 @@ class _LyraEditorState extends State<LyraEditor> {
         _ownController = null;
       }
       _controller.addListener(_onControllerChanged);
+      // Another controller drives another document: the page shown says nothing to it, and the new one starts anew.
+      _stale = true;
+      _known = null;
       _controller.connect(_channel, _handlers());
       unawaited(_load());
       return;
     }
+    // Another editor has the controller by now.
+    if (!_connected) return;
     _controller.updateHandlers(_handlers());
     final reload = old.hostPage != widget.hostPage ||
         old.format != widget.format ||
@@ -294,17 +444,30 @@ class _LyraEditorState extends State<LyraEditor> {
   /// a query).
   bool get _isIosAssetPage => widget.hostPage.url == null && defaultTargetPlatform != TargetPlatform.android;
 
-  /// Reloads the page with the new settings, keeping the document: read from the old page (in the new format, edits
-  /// still waiting for their change event included) and set on the new one when it is ready.
+  /// Reloads the page with the new settings, keeping the document: read first, so edits still waiting for their change
+  /// event are kept too. When it can't be read the page gets the last known document; when none is known, or a later one
+  /// was too large to be sent, the page is left as it is.
   Future<void> _reloadKeepingDocument() async {
+    if (_reading) return;
     if (_controller.isReady) {
+      _reading = true;
       try {
-        _carried = (await _controller.getData(format: widget.format)).data;
+        // The answer becomes the last known document (onDocument), which the reloaded page gets.
+        await _controller.getData(format: LyraFormat.json);
       } on LyraBridgeError catch (error) {
-        _report(error);
+        // Destroyed: the page started again or went away meanwhile, so there is nothing left to read.
+        if (error.code != LyraErrorCode.destroyed) {
+          if (_known == null || _knownBehind) {
+            _report(LyraBridgeError(error.code, 'The document could not be read, so the page is not loaded again: ${error.message}'));
+            return;
+          }
+          _report(error);
+        }
+      } finally {
+        _reading = false;
       }
     }
-    if (mounted) await _load();
+    if (_connected) await _load();
   }
 
   @override
@@ -312,12 +475,15 @@ class _LyraEditorState extends State<LyraEditor> {
     _controller.removeListener(_onControllerChanged);
     _controller.disconnect(_channel);
     _ownController?.dispose();
+    _focus.dispose();
+    // The page lives until the WebView is cleaned up; it has no one to talk to any more.
+    _webView.removeJavaScriptChannel(lyraChannelName).ignore();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    Widget view = WebViewWidget(controller: _webView);
+    Widget view = Focus(focusNode: _focus, child: WebViewWidget(controller: _webView));
     final height = _controller.contentHeight;
     if (widget.growWithContent && height != null) view = SizedBox(height: height, child: view);
     final label = widget.label?.trim();
