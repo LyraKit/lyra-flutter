@@ -8,18 +8,17 @@ toolbar of your own, and your own photo picker and picture storage. Underneath i
 
 ## Install
 
-The package is not on pub.dev: depend on the mirror repository by git URL and the tag of the Lyra version you use.
+The package is not on pub.dev yet: you get it from us, at support@lyrakit.dev. Put its folder next to your app's and
+depend on it by path:
 
 ```yaml
 dependencies:
   lyra_editor:
-    git:
-      url: https://git.goudzwaard.dev/lyrakit/flutter.git
-      ref: v0.71.0
+    path: ../lyra_editor
 ```
 
 Copy the host page into your app's assets (`index.html` and `lyra-webview-host.js` from
-`node_modules/@lyrakit/webview/dist/host/`, or from the GitLab release) and list the folder:
+`node_modules/@lyrakit/webview/dist/host/`) and list the folder:
 
 ```yaml
 flutter:
