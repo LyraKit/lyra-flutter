@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lyra_editor_example/main.dart';
 import 'package:material_ui/material_ui.dart';
@@ -36,6 +36,19 @@ void main() {
     await show(tester, 'Meta-b');
     expect(find.byTooltip('Bold (⌘B)'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('assistive technology can press an enabled toolbar button', (tester) async {
+    final page = await show(tester, 'Ctrl-b');
+    final bold = tester.getSemantics(find.byKey(const Key('toolbar-bold')));
+    expect(bold, matchesSemantics(label: 'Bold', isButton: true, hasToggledState: true, hasEnabledState: true, isEnabled: true, hasTapAction: true));
+    bold.owner!.performAction(bold.id, SemanticsAction.tap);
+    await tester.pump();
+    expect(page.requests.last, containsPair('params', {'command': 'bold'}));
+
+    await tester.tap(find.byType(Switch).first);
+    await tester.pump();
+    expect(tester.getSemantics(find.byKey(const Key('toolbar-bold'))), matchesSemantics(label: 'Bold', isButton: true, hasToggledState: true, hasEnabledState: true));
+  });
 
   testWidgets('the status line is announced, but not the changes while the user types', (tester) async {
     /// Whether the status line, now [text], is a live region.

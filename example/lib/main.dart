@@ -228,6 +228,8 @@ class _EditorScreenState extends State<EditorScreen> {
       label: label,
       toggled: toggles ? state?.active ?? false : null,
       enabled: enabled,
+      // excludeSemantics takes the button's own tap action away with its name: a switch or voice control needs one.
+      onTap: enabled ? () => _run(item.command) : null,
       excludeSemantics: true,
       child: IconButton(
         key: Key('toolbar-${item.command}'),
