@@ -234,8 +234,10 @@ class LyraEditorController extends ChangeNotifier {
     }
   }
 
-  /// Replaces the handlers (the widget was rebuilt with other callbacks).
-  void updateHandlers(LyraHandlers handlers) => _handlers = handlers;
+  /// Replaces the handlers (the widget was rebuilt with other callbacks). A disposed controller takes none.
+  void updateHandlers(LyraHandlers handlers) {
+    if (!_disposed) _handlers = handlers;
+  }
 
   /// Disconnects [channel] (its widget went away); requests sent through it fail with `destroyed`.
   void disconnect(LyraChannel channel) {
