@@ -1,8 +1,10 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:lyra_editor/lyra_editor.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'keystroke_text.dart';
 
 /// Starts the example.
 void main() => runApp(const LyraExampleApp());
@@ -81,8 +83,11 @@ class _EditorScreenState extends State<EditorScreen> {
   /// Whether the editor is dark.
   bool _dark = false;
 
-  /// The last change, shown under the editor.
+  /// What happened last, shown under the editor.
   String _status = 'Loading…';
+
+  /// Whether a screen reader announces [_status].
+  bool _announced = true;
 
   /// The pictures "stored" by the upload stand-in, by asset id.
   final Map<String, Uint8List> _stored = {};
@@ -119,6 +124,13 @@ class _EditorScreenState extends State<EditorScreen> {
       _show('Save failed: ${error.message}');
     }
   }
+
+  /// Shows [text] under the editor and lets a screen reader say it, unless [announce] is false: changes come while the
+  /// user types, and a screen reader would talk through that.
+  void _setStatus(String text, {bool announce = true}) => setState(() {
+        _status = text;
+        _announced = announce;
+      });
 
   /// Shows [text] in a snack bar.
   void _show(String text) {
@@ -160,13 +172,13 @@ class _EditorScreenState extends State<EditorScreen> {
                 readOnly: _readOnly,
                 theme: _dark ? LyraTheme.dark : LyraTheme.light,
                 onReady: (_) {
-                  setState(() => _status = 'Ready');
+                  _setStatus('Ready');
                   _controller.watchCommands(toolbarCommands.map((c) => c.command).toList()).ignore();
                 },
-                onChanged: (change) => setState(() => _status = 'Changed (${change.source})${change.empty ? ', empty' : ''}'),
+                onChanged: (change) => _setStatus('Changed (${change.source})${change.empty ? ', empty' : ''}', announce: false),
                 onError: (error) {
                   widget.onError?.call(error);
-                  setState(() => _status = 'Error ${error.code}: ${error.message}');
+                  _setStatus('Error ${error.code}: ${error.message}');
                 },
                 onPickImage: _pick,
                 onUpload: _upload,
@@ -178,7 +190,7 @@ class _EditorScreenState extends State<EditorScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Row(
                 children: [
-                  Expanded(child: Semantics(liveRegion: true, child: Text(_status, key: const Key('status')))),
+                  Expanded(child: Semantics(liveRegion: _announced, child: Text(_status, key: const Key('status')))),
                   const Text('Read-only'),
                   Switch(value: _readOnly, onChanged: (value) => setState(() => _readOnly = value)),
                   const Text('Dark'),
@@ -209,7 +221,8 @@ class _EditorScreenState extends State<EditorScreen> {
     final label = state?.label ?? item.fallbackLabel;
     final enabled = (state?.enabled ?? false) && !_readOnly;
     final toggles = item.command == 'bold' || item.command == 'italic' || item.command == 'bulletedList';
-    final keystroke = state?.keystroke?.replaceAll('-', '+');
+    final keystroke = state?.keystroke;
+    final apple = defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS;
     return Semantics(
       button: true,
       label: label,
@@ -220,7 +233,7 @@ class _EditorScreenState extends State<EditorScreen> {
         key: Key('toolbar-${item.command}'),
         icon: Icon(item.icon),
         isSelected: toggles ? state?.active ?? false : null,
-        tooltip: keystroke == null ? label : '$label ($keystroke)',
+        tooltip: keystroke == null ? label : '$label (${keystrokeText(keystroke, apple: apple)})',
         onPressed: enabled ? () => _run(item.command) : null,
       ),
     );

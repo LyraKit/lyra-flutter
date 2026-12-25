@@ -29,6 +29,9 @@ class FakeWebView extends PlatformWebViewController {
   /// The requests sent to the page, in order.
   final List<Map<String, dynamic>> requests = [];
 
+  /// What the page answers a request with, by method; `null` for the others.
+  final Map<String, Object?> results = {};
+
   /// Hands a message of the page to the widget.
   late void Function(JavaScriptMessage) _post;
 
@@ -40,6 +43,9 @@ class FakeWebView extends PlatformWebViewController {
     _delegate.pageStarted(loads.last.toString());
     _post(const JavaScriptMessage(message: '{"v":1,"type":"event","event":"ready","data":{"protocol":1,"format":"json","language":"en","commands":{}}}'));
   }
+
+  /// The page tells the widget that [name] happened, with [data].
+  void event(String name, Object? data) => _post(JavaScriptMessage(message: jsonEncode({'v': 1, 'type': 'event', 'event': name, 'data': data})));
 
   @override
   Future<void> setJavaScriptMode(JavaScriptMode javaScriptMode) async {}
@@ -53,13 +59,16 @@ class FakeWebView extends PlatformWebViewController {
   @override
   Future<void> loadRequest(LoadRequestParams params) async => loads.add(params.uri);
 
-  /// The page takes the request and answers it with `null`.
+  @override
+  Future<void> loadFlutterAsset(String key) async => loads.add(Uri.parse('asset:///$key'));
+
+  /// The page takes the request and answers it ([results]).
   @override
   Future<void> runJavaScript(String javaScript) async {
     final literal = javaScript.substring('LyraWebView.receive('.length, javaScript.length - 1);
     final request = jsonDecode(jsonDecode(literal) as String) as Map<String, dynamic>;
     requests.add(request);
-    _post(JavaScriptMessage(message: jsonEncode({'v': 1, 'type': 'reply', 'id': request['id'], 'ok': true, 'result': null})));
+    _post(JavaScriptMessage(message: jsonEncode({'v': 1, 'type': 'reply', 'id': request['id'], 'ok': true, 'result': results[request['method']]})));
   }
 }
 
