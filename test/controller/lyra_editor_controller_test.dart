@@ -449,6 +449,31 @@ void main() {
       expect(channel.last, containsPair('params', {'commands': ['bold']}));
     });
 
+    test('gives the page the picture the user was picking', () async {
+      final picked = Completer<List<LyraImage>?>();
+      controller.connect(channel, LyraHandlers(onPickImage: (_) => picked.future));
+      controller.receive(readyEvent());
+      controller.receive(request('p1', 'pickImage', {'accept': ['image/png'], 'multiple': false}));
+      expect(next.takeOver(controller, channel, const LyraHandlers()), isTrue);
+      controller.dispose();
+      controller = LyraEditorController();
+      picked.complete(null);
+      await settle();
+      expect(channel.last, containsPair('id', 'p1'));
+      expect(channel.last, containsPair('ok', true));
+    });
+
+    test('still focuses the page when the WebView gets the focus only then', () async {
+      controller.connect(channel, const LyraHandlers());
+      controller.receive(readyEvent());
+      final focused = controller.focus();
+      expect(next.takeOver(controller, channel, const LyraHandlers()), isTrue);
+      await settle();
+      expect(channel.last, containsPair('method', 'focus'));
+      next.receive(ok(channel.last['id'] as String, null));
+      await focused;
+    });
+
     test('of a page that can\'t be loaded fails the requests that wait', () async {
       controller.connect(channel, const LyraHandlers());
       controller.fail(channel, const LyraBridgeError(LyraErrorCode.failed, 'no page'));

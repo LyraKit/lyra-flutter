@@ -52,7 +52,7 @@ final data = await controller.getData();
 Requests made before the page is ready wait for it. Every request fails with a `LyraBridgeError` (`timeout`,
 `destroyed`, or the page's own error code); nothing the page sends is thrown into the app: malformed messages go to
 `onError`. The WebView never leaves the host page: a followed link goes to `onOpenLink`. A host page served by URL may
-redirect while it loads.
+redirect while it loads; let the redirect keep the address's query, which carries the editor's settings.
 
 A host page that can't be loaded (a file not listed in the assets, no network, a server that answers with an error) goes
 to `onError` too, and requests then fail at once. To try again, show the editor with another `key`. When iOS ends the

@@ -596,6 +596,65 @@ void main() {
         expect(errors, isEmpty);
       });
 
+      testWidgets('whose initial document is what was typed by then', (tester) async {
+        final first = LyraEditorController();
+        addTearDown(first.dispose);
+        Widget editor(LyraEditorController controller, Object document) => LyraEditor(hostPage: page, controller: controller, initialData: document);
+        await tester.pumpWidget(editor(first, const {'type': 'doc'}));
+        await tester.pump();
+        final web = platform.webView..ready();
+        await tester.pump();
+        // The app keeps each change, and gives it back with a new controller.
+        web.event('change', change);
+        await tester.pumpWidget(editor(controller, typed));
+        expect(web.loads, hasLength(1));
+        expect(controller.isReady, isTrue);
+      });
+
+      testWidgets('and gets the settings that changed while it loaded', (tester) async {
+        final first = LyraEditorController();
+        final second = LyraEditorController();
+        addTearDown(first.dispose);
+        addTearDown(second.dispose);
+        Widget editor(LyraEditorController controller, {bool readOnly = true, LyraTheme theme = LyraTheme.dark}) =>
+            LyraEditor(hostPage: page, controller: controller, readOnly: readOnly, theme: theme, language: readOnly ? null : 'nl');
+        await tester.pumpWidget(editor(first, readOnly: false, theme: LyraTheme.auto));
+        await tester.pump();
+        await tester.pumpWidget(editor(second));
+        await tester.pumpWidget(editor(controller));
+        final web = platform.webView..ready();
+        await tester.pump();
+        expect(web.loads, hasLength(1));
+        // The page says it is in English already.
+        expect(web.requests.map((request) => request['params']), [{'theme': 'dark'}, {'readOnly': true}]);
+      });
+
+      testWidgets('while it is read to be loaded again, also when the app disposed the first one', (tester) async {
+        final first = LyraEditorController();
+        Widget app(LyraEditorController controller, {bool showToolbar = false, LyraEditorController? disposed}) => Builder(builder: (_) {
+              // While Flutter builds, as an app does in its own didUpdateWidget.
+              disposed?.dispose();
+              return LyraEditor(hostPage: page, controller: controller, initialData: const {'type': 'doc'}, showToolbar: showToolbar, onError: errors.add);
+            });
+        await tester.pumpWidget(app(first, showToolbar: true));
+        await tester.pump();
+        final web = platform.webView..ready();
+        await tester.pump();
+        web.silent.add('getData');
+        await tester.pumpWidget(app(first));
+        await tester.pumpWidget(app(controller, disposed: first));
+        await tester.pump();
+        // Not loaded before the document is read, now through the new controller.
+        expect(web.loads, hasLength(1));
+        web.answer('getData', {'data': typed, 'format': 'json'});
+        await tester.pump();
+        expect(web.loads, hasLength(2));
+        web.ready();
+        await tester.pump();
+        expect(given(web), {'data': typed, 'format': 'json'});
+        expect(errors, isEmpty);
+      });
+
       testWidgets('and is loaded again as last known when another editor took the first controller', (tester) async {
         final first = LyraEditorController();
         addTearDown(first.dispose);

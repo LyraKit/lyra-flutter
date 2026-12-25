@@ -52,8 +52,8 @@ class LyraEditor extends StatefulWidget {
   final LyraHostPage hostPage;
 
   /// Drives the editor; without one the widget makes its own. An editor that gets another controller keeps its page and
-  /// the user's edits, and [onReady] is not called again, unless [initialData] is another document too: then it starts
-  /// anew with that. To show another document, better give the editor another [key].
+  /// the user's edits, and [onReady] is not called again, unless [initialData] became another document too (not the one
+  /// the user made): then it starts anew with that. To show another document, better give the editor another [key].
   final LyraEditorController? controller;
 
   /// The document to start with: a JSON document (`Map`) or HTML (`String`) in [format]. Set once the editor is
@@ -213,9 +213,9 @@ class _LyraEditorState extends State<LyraEditor> {
   /// Whether the page is still on its way, so its server may send the WebView to another address.
   bool _arriving = false;
 
-  /// Whether the page's address carries the widget's settings: not on an iOS asset page, nor when its server sent the
+  /// The settings the page got in its address: none (the defaults) on an iOS asset page, and when its server sent the
   /// WebView to an address without them.
-  bool _settingsInAddress = false;
+  LyraPageSettings _inAddress = const LyraPageSettings();
 
   /// The controller in use.
   LyraEditorController get _controller => widget.controller ?? (_ownController ??= LyraEditorController());
@@ -265,7 +265,7 @@ class _LyraEditorState extends State<LyraEditor> {
     if (_page == _PageState.failed && _connected) _controller.connect(_channel, _handlers());
     _page = _PageState.loading;
     _arriving = true;
-    _settingsInAddress = true;
+    _inAddress = settings;
     try {
       if (page.url != null) {
         _loaded = settings.apply(page.url!);
@@ -277,7 +277,7 @@ class _LyraEditorState extends State<LyraEditor> {
         return await _webView.loadRequest(_loaded!);
       }
       _loaded = null;
-      _settingsInAddress = false;
+      _inAddress = const LyraPageSettings();
       return await _webView.loadFlutterAsset(page.key!);
     } catch (error) {
       _loadFailed('$error');
@@ -375,7 +375,7 @@ class _LyraEditorState extends State<LyraEditor> {
     if (_isHostPage(uri)) return NavigationDecision.navigate;
     final loaded = _loaded;
     if (_arriving && loaded != null && request.isMainFrame) {
-      _settingsInAddress = _settingsInAddress && uri.query.split('&').toSet().containsAll(loaded.query.split('&'));
+      if (!uri.query.split('&').toSet().containsAll(loaded.query.split('&'))) _inAddress = const LyraPageSettings();
       _loaded = uri;
       return NavigationDecision.navigate;
     }
@@ -419,19 +419,18 @@ class _LyraEditorState extends State<LyraEditor> {
       );
 
   /// The page is ready: the licence key and the document (the last known one, else the initial one) go first, then
-  /// (where the address could not carry them) the settings, then the app hears it.
+  /// the settings its address did not have (it could not carry them, or they changed since), then the app hears it.
   void _onReady(LyraReadyInfo info) {
     _page = _PageState.ready;
     _arriving = false;
     if (widget.licenseKey != null) _send(_controller.setLicenseKey(widget.licenseKey));
     final document = _known ?? LyraData(widget.initialData, widget.format);
     if (document.data case final data?) _send(_controller.setData(data, format: document.format));
-    if (!_settingsInAddress) {
-      if (widget.theme != LyraTheme.auto) _send(_controller.setTheme(widget.theme));
-      if (widget.readOnly) _send(_controller.setReadOnly(true));
-      final language = widget.language;
-      if (language != null && language != info.language) _send(_controller.setLocale(language));
-    }
+    if (widget.theme != _inAddress.theme) _send(_controller.setTheme(widget.theme));
+    if (widget.readOnly != _inAddress.readOnly) _send(_controller.setReadOnly(widget.readOnly));
+    // Null is the editor's default language, English.
+    final language = widget.language ?? 'en';
+    if (widget.language != _inAddress.language && language != info.language) _send(_controller.setLocale(language));
     widget.onReady?.call(info);
   }
 
@@ -455,7 +454,8 @@ class _LyraEditorState extends State<LyraEditor> {
     super.didUpdateWidget(old);
     if (!identical(old.controller ?? _ownController, widget.controller ?? _ownController)) {
       final previous = old.controller ?? _ownController!;
-      final sameDocument = _sameJson(old.initialData, widget.initialData);
+      final known = _known?.data;
+      final sameDocument = _sameJson(old.initialData, widget.initialData) || (known != null && _sameJson(known, widget.initialData));
       final kept = sameDocument && _controller.takeOver(previous, _channel, _handlers());
       previous.removeListener(_onControllerChanged);
       previous.disconnect(_channel);
@@ -488,10 +488,11 @@ class _LyraEditorState extends State<LyraEditor> {
       unawaited(_reloadKeepingDocument());
       return;
     }
+    // A page that is not ready yet gets them when it is.
+    if (!_controller.isReady) return;
     if (old.readOnly != widget.readOnly) _send(_controller.setReadOnly(widget.readOnly));
     if (old.theme != widget.theme) _send(_controller.setTheme(widget.theme));
-    // A page that is not ready yet gets the key when it is.
-    if (old.licenseKey != widget.licenseKey && _controller.isReady) _send(_controller.setLicenseKey(widget.licenseKey));
+    if (old.licenseKey != widget.licenseKey) _send(_controller.setLicenseKey(widget.licenseKey));
     // Null is the editor's default language, English.
     if (old.language != widget.language) _send(_controller.setLocale(widget.language ?? 'en'));
   }
@@ -505,23 +506,27 @@ class _LyraEditorState extends State<LyraEditor> {
   /// has a later one it did not send, the page is left as it is.
   Future<void> _reloadKeepingDocument() async {
     if (_reading) return;
-    if (_controller.isReady) {
-      _reading = true;
-      try {
-        // The answer becomes the last known document (onDocument), which the reloaded page gets.
-        await _controller.getData(format: LyraFormat.json);
-      } on LyraBridgeError catch (error) {
-        // Destroyed: the page started again or went away meanwhile, so there is nothing left to read.
-        if (error.code != LyraErrorCode.destroyed) {
+    _reading = true;
+    try {
+      while (_connected && _controller.isReady) {
+        try {
+          // The answer becomes the last known document (onDocument), which the reloaded page gets.
+          await _controller.getData(format: LyraFormat.json);
+          break;
+        } on LyraBridgeError catch (error) {
+          // Destroyed: the page started again or went away meanwhile, so there is nothing left to read. Or the app disposed
+          // the controller and gave another one, which is asked again.
+          if (error.code == LyraErrorCode.destroyed) continue;
           if (_known == null || _knownBehind) {
             _report(LyraBridgeError(error.code, 'The document could not be read, so the page is not loaded again: ${error.message}'));
             return;
           }
           _report(error);
+          break;
         }
-      } finally {
-        _reading = false;
       }
+    } finally {
+      _reading = false;
     }
     if (_connected) await _load();
   }

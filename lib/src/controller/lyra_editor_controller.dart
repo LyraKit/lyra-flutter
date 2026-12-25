@@ -58,6 +58,16 @@ final class _Pending {
   }
 }
 
+/// One load of a page, to tell the answers it asked for from those of an earlier load, which numbered its requests from
+/// `p1` too.
+final class _PageLoad {
+  /// A load driven by [driver].
+  _PageLoad(this.driver);
+
+  /// The controller that answers the page: another one once that took over, null when the page is gone.
+  LyraEditorController? driver;
+}
+
 /// Drives a Lyra editor in a WebView from Dart: reads and sets the document, runs commands for a native toolbar,
 /// and keeps the watched commands' states ([commands]), focus and height, notifying its listeners when they change.
 ///
@@ -86,9 +96,9 @@ class LyraEditorController extends ChangeNotifier {
   /// Requests made before the page was ready, in order.
   final Queue<_Pending> _queue = Queue();
 
-  /// The page load now connected: counted up by every [connect], so an answer worked out for an earlier page (which
-  /// numbered its requests from `p1` too) is never sent to a reloaded one.
-  int _page = 0;
+  /// The page load now connected: another one with every [connect], so an answer worked out for an earlier page is never
+  /// sent to a reloaded one.
+  late _PageLoad _page = _PageLoad(this);
 
   /// The number of the last request id (`n1`, `n2`…).
   int _lastId = 0;
@@ -243,8 +253,8 @@ class LyraEditorController extends ChangeNotifier {
     try {
       if (pending.method == 'focus') {
         await channel.focus();
-        // The page went away meanwhile.
-        if (!_sent.containsKey(id)) return;
+        // The page went away meanwhile (another controller may have taken the request over).
+        if (pending.completer.isCompleted) return;
       }
       await channel.send(text);
     } catch (error) {
@@ -261,19 +271,21 @@ class LyraEditorController extends ChangeNotifier {
   void connect(LyraChannel channel, LyraHandlers handlers) {
     if (_disposed) return;
     _failSent('The page was reloaded');
-    _page++;
+    _leavePage();
     _channel = channel;
     _handlers = handlers;
     _failure = null;
     _notReady();
   }
 
-  /// Takes over the page [previous] drives through [channel], as it is: with its command states, focus and height, and
-  /// the requests it has yet to answer. The page is not loaded again, and `onReady` not called again. [previous] may be
+  /// Takes over the page [previous] drives through [channel], as it is: with its command states, focus and height, the
+  /// requests it has yet to answer and the pictures it waits for. The page is not loaded again, and `onReady` not called
+  /// again. Requests that wait for a page to be ready stay with the controller they were made on. [previous] may be
   /// disposed already. False, with nothing changed, when it drives another page by now.
   bool takeOver(LyraEditorController previous, LyraChannel channel, LyraHandlers handlers) {
     if (_disposed || !identical(previous._channel, channel)) return false;
     connect(channel, handlers);
+    _page = previous._page..driver = this;
     _sent.addAll(previous._sent);
     previous._sent.clear();
     // The page answers by id: go on counting after the ids it may still answer.
@@ -305,11 +317,17 @@ class LyraEditorController extends ChangeNotifier {
   void disconnect(LyraChannel channel) {
     if (!identical(channel, _channel)) return;
     _channel = null;
-    _page++;
+    _leavePage();
     _handlers = const LyraHandlers();
     _failure = null;
     _failSent('The editor went away');
     _notReady();
+  }
+
+  /// Leaves the page load for a new one; it gets no more answers, unless another controller took it over.
+  void _leavePage() {
+    if (identical(_page.driver, this)) _page.driver = null;
+    _page = _PageLoad(this);
   }
 
   /// Whether [channel] is the page connected now: a controller drives one page at a time.
@@ -481,9 +499,9 @@ class LyraEditorController extends ChangeNotifier {
   // ------------------------------------------------------------------ the page's requests
 
   /// Answers one of the page's requests from the hooks; a hook that throws is answered with an error. The answer goes
-  /// only to the page load that asked ([page]), and one longer than the page accepts becomes a `tooLarge` error (the
-  /// page would drop it unread and wait for an answer until its own timeout).
-  Future<void> _answer(LyraRequest request, int page) async {
+  /// only to the page load that asked ([page]), through the controller that drives it by then, and one longer than the
+  /// page accepts becomes a `tooLarge` error (the page would drop it unread and wait for an answer until its own timeout).
+  Future<void> _answer(LyraRequest request, _PageLoad page) async {
     LyraReply reply;
     try {
       reply = LyraReply.success(request.id, await _resolve(request));
@@ -492,11 +510,12 @@ class LyraEditorController extends ChangeNotifier {
     } catch (error) {
       reply = LyraReply.failure(request.id, LyraErrorInfo(LyraErrorCode.failed, _short('${request.method}: $error')));
     }
-    if (_disposed || page != _page) return;
+    final driver = page.driver;
+    if (driver == null || driver._disposed) return;
     if (reply.ok && reply.encode().length > limits.maxMessageLength) {
       reply = LyraReply.failure(request.id, LyraErrorInfo(LyraErrorCode.tooLarge, '${request.method}: the answer is longer than ${limits.maxMessageLength} characters'));
     }
-    _reply(reply);
+    driver._reply(reply);
   }
 
   /// The result of one of the page's requests.
