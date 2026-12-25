@@ -89,8 +89,8 @@ Simulator (iOS 27.2, WKWebView). On iOS an asset page can't carry its settings i
 
 `example/` is an app with a native toolbar, Save, read-only and dark switches and a picture picker stand-in, written
 for current Flutter (3.50 or later: it uses the `material_ui` package; the package itself works from Flutter 3.38). Copy the
-host page into it first (`dart run tool/copy_host_page.dart [folder]`; by default the Lyra repository's
-`packages/lyra-webview/dist/host/`), then `flutter run`. `flutter test` in `example/`
+host page into it first (`dart run tool/copy_host_page.dart <folder>`, with the folder of the npm package's host
+page, `node_modules/@lyrakit/webview/dist/host/`), then `flutter run`. `flutter test` in `example/`
 runs its widget tests; its integration test runs on an Android emulator or device
 as an instrumentation test (`focus_test.dart` next to it checks that `controller.focus()` takes the focus from a text field):
 
