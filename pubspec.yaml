@@ -18,3 +18,5 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  # The widget tests' stand-in WebView.
+  webview_flutter_platform_interface: ^2.15.0

@@ -224,8 +224,8 @@ class _LyraEditorState extends State<LyraEditor> {
         onResolveAsset: widget.onResolveAsset,
       );
 
-  /// The page is ready: the licence key and the initial document go first, then (where the address could not carry them) the settings,
-  /// then the app hears it.
+  /// The page is ready: the licence key and the initial document go first, then (where the address could not carry
+  /// them) the settings, then the app hears it.
   void _onReady(LyraReadyInfo info) {
     if (widget.licenseKey != null) _send(_controller.setLicenseKey(widget.licenseKey));
     // After a reload the document the old page had, else the initial one.
