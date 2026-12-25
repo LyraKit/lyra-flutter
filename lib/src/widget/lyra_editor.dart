@@ -168,7 +168,7 @@ class _LyraEditorState extends State<LyraEditor> {
   /// editor had one.
   LyraData? _known;
 
-  /// Whether the page has a later document than [_known], which was too large to be sent.
+  /// Whether the page has a later document than [_known], which it did not send: too large, or a page told not to.
   bool _knownBehind = false;
 
   /// Whether the document is being read before a reload.
@@ -355,7 +355,10 @@ class _LyraEditorState extends State<LyraEditor> {
           _known = document;
           _knownBehind = false;
         },
-        onChanged: (change) => widget.onChanged?.call(change),
+        onChanged: (change) {
+          if (change.data == null) _knownBehind = true;
+          widget.onChanged?.call(change);
+        },
         onFocusChanged: (focused) => widget.onFocusChanged?.call(focused),
         onHeightChanged: (height) => widget.onHeightChanged?.call(height),
         onCaret: (caret) => widget.onCaret?.call(caret),
@@ -445,8 +448,8 @@ class _LyraEditorState extends State<LyraEditor> {
   bool get _isIosAssetPage => widget.hostPage.url == null && defaultTargetPlatform != TargetPlatform.android;
 
   /// Reloads the page with the new settings, keeping the document: read first, so edits still waiting for their change
-  /// event are kept too. When it can't be read the page gets the last known document; when none is known, or a later one
-  /// was too large to be sent, the page is left as it is.
+  /// event are kept too. When it can't be read the page gets the last known document; when none is known, or the page
+  /// has a later one it did not send, the page is left as it is.
   Future<void> _reloadKeepingDocument() async {
     if (_reading) return;
     if (_controller.isReady) {

@@ -324,5 +324,17 @@ void main() {
       await tester.pump();
       expect(given(web), {'data': typed, 'format': 'json'});
     });
+
+    testWidgets('stays in the page when it can not be read and the page tells of changes without it', (tester) async {
+      final web = (await open(tester))..ready();
+      await tester.pump();
+      // A page made with changeData: false.
+      web.event('change', {'source': 'input', 'empty': false});
+      web.silent.add('getData');
+      await open(tester, format: LyraFormat.html);
+      await tester.pump(const Duration(seconds: 5));
+      expect(errors.single.message, contains('not loaded again'));
+      expect(web.loads, hasLength(1));
+    });
   });
 }
