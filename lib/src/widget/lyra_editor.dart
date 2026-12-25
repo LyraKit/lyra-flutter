@@ -51,7 +51,9 @@ class LyraEditor extends StatefulWidget {
   /// Where the host page is.
   final LyraHostPage hostPage;
 
-  /// Drives the editor; without one the widget makes its own.
+  /// Drives the editor; without one the widget makes its own. An editor that gets another controller keeps its page and
+  /// the user's edits, and [onReady] is not called again, unless [initialData] is another document too: then it starts
+  /// anew with that. To show another document, better give the editor another [key].
   final LyraEditorController? controller;
 
   /// The document to start with: a JSON document (`Map`) or HTML (`String`) in [format]. Set once the editor is
@@ -83,7 +85,8 @@ class LyraEditor extends StatefulWidget {
   final bool showToolbar;
 
   /// Whether the widget takes the editor's height (for a page in the app's own scroll view; [onCaret] then reports
-  /// the caret, to keep it in view above the keyboard). Changing it reloads the page.
+  /// the caret, to keep it in view above the keyboard). Until the page tells its height, the widget is 200 high where its
+  /// parent sets no limit. Changing it reloads the page.
   final bool growWithContent;
 
   /// The editor is ready.
@@ -153,6 +156,19 @@ const String _scriptCheck =
 /// is no failure. Android's codes are other numbers, and it reports no cancelled loads.
 const Set<int> _cancelledCodes = {-999, 102};
 
+/// The height of an editor that grows with its content before the page tells its own, where nothing else limits it: a
+/// WebView can't be laid out endlessly high, and must be shown to be laid out at all.
+const double _heightUntilKnown = 200;
+
+/// Whether [a] and [b] are the same JSON value, however deep.
+bool _sameJson(Object? a, Object? b) => switch ((a, b)) {
+      _ when identical(a, b) => true,
+      (Map<Object?, Object?> a, Map<Object?, Object?> b) =>
+        a.length == b.length && a.entries.every((entry) => b.containsKey(entry.key) && _sameJson(entry.value, b[entry.key])),
+      (List<Object?> a, List<Object?> b) => a.length == b.length && a.indexed.every((item) => _sameJson(item.$2, b[item.$1])),
+      _ => a == b,
+    };
+
 /// The state of a [LyraEditor]: the WebView, its channel and the controller's connection.
 class _LyraEditorState extends State<LyraEditor> {
   /// The WebView's controller.
@@ -190,8 +206,16 @@ class _LyraEditorState extends State<LyraEditor> {
   /// The focus node around the WebView; the platform view's own node is below it.
   final FocusNode _focus = FocusNode(debugLabel: 'LyraEditor', canRequestFocus: false, skipTraversal: true);
 
-  /// The page the WebView was told to load (its query included), for telling the host page from other navigation.
+  /// The page the WebView was told to load (its query included), or the one its server sent it to, for telling the host
+  /// page from other navigation; null for an iOS asset page, whose address the WebView makes.
   Uri? _loaded;
+
+  /// Whether the page is still on its way, so its server may send the WebView to another address.
+  bool _arriving = false;
+
+  /// Whether the page's address carries the widget's settings: not on an iOS asset page, nor when its server sent the
+  /// WebView to an address without them.
+  bool _settingsInAddress = false;
 
   /// The controller in use.
   LyraEditorController get _controller => widget.controller ?? (_ownController ??= LyraEditorController());
@@ -220,7 +244,7 @@ class _LyraEditorState extends State<LyraEditor> {
       if (!mounted) return;
       await _webView.setNavigationDelegate(NavigationDelegate(
         onPageStarted: (_) => _onPageStarted(),
-        onPageFinished: (_) => unawaited(_checkScript()),
+        onPageFinished: _onPageFinished,
         onNavigationRequest: _onNavigationRequest,
         onWebResourceError: _onWebResourceError,
         onHttpError: _onHttpError,
@@ -240,6 +264,8 @@ class _LyraEditorState extends State<LyraEditor> {
     // A page that failed keeps failing requests; now they may wait for the new one.
     if (_page == _PageState.failed && _connected) _controller.connect(_channel, _handlers());
     _page = _PageState.loading;
+    _arriving = true;
+    _settingsInAddress = true;
     try {
       if (page.url != null) {
         _loaded = settings.apply(page.url!);
@@ -251,6 +277,7 @@ class _LyraEditorState extends State<LyraEditor> {
         return await _webView.loadRequest(_loaded!);
       }
       _loaded = null;
+      _settingsInAddress = false;
       return await _webView.loadFlutterAsset(page.key!);
     } catch (error) {
       _loadFailed('$error');
@@ -263,6 +290,13 @@ class _LyraEditorState extends State<LyraEditor> {
     _page = _PageState.loading;
     _stale = false;
     _controller.connect(_channel, _handlers());
+  }
+
+  /// The page at [url] has loaded: from now on the WebView stays there. Another address is a load it left for this one.
+  void _onPageFinished(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri != null && _isHostPage(uri)) _arriving = false;
+    unawaited(_checkScript());
   }
 
   /// Something was not loaded, or the page's process ended (iOS says both here). Only the page itself counts, and only
@@ -331,19 +365,32 @@ class _LyraEditorState extends State<LyraEditor> {
     await Future<void>.value();
   }
 
-  /// Lets the WebView load only the host page; anything else (a followed link) goes to [LyraEditor.onOpenLink].
+  /// Lets the WebView load only the host page, wherever its server has it; anything else (a followed link) goes to
+  /// [LyraEditor.onOpenLink]. iOS says of a link that asks for a new window that it is not for the main frame; the host
+  /// page itself allows no frames, so nothing else is.
   NavigationDecision _onNavigationRequest(NavigationRequest request) {
     final uri = Uri.tryParse(request.url);
-    if (uri != null && _isHostPage(uri)) return NavigationDecision.navigate;
-    if (uri != null && request.isMainFrame) widget.onOpenLink?.call(uri);
+    // iOS gives an empty address when there is none.
+    if (!mounted || uri == null || !uri.hasScheme) return NavigationDecision.prevent;
+    if (_isHostPage(uri)) return NavigationDecision.navigate;
+    final loaded = _loaded;
+    if (_arriving && loaded != null && request.isMainFrame) {
+      _settingsInAddress = _settingsInAddress && uri.query.split('&').toSet().containsAll(loaded.query.split('&'));
+      _loaded = uri;
+      return NavigationDecision.navigate;
+    }
+    widget.onOpenLink?.call(uri);
     return NavigationDecision.prevent;
   }
 
   /// Whether [uri] is the host page the widget loaded, with the same settings (its fragment aside): a link to the same
-  /// page with another query would reload the editor.
+  /// page with another query would reload the editor. The WebView writes an address without a path with a `/`.
   bool _isHostPage(Uri uri) {
     final loaded = _loaded;
-    if (loaded != null) return uri.removeFragment().toString() == loaded.removeFragment().toString();
+    if (loaded != null) {
+      String path(Uri uri) => uri.path.isEmpty ? '/' : uri.path;
+      return uri.scheme == loaded.scheme && uri.host == loaded.host && uri.port == loaded.port && path(uri) == path(loaded) && uri.query == loaded.query;
+    }
     // An asset page loaded with loadFlutterAsset: a file URL ending in the asset's key.
     return uri.scheme == 'file' && uri.path.endsWith('/${widget.hostPage.key}');
   }
@@ -375,10 +422,11 @@ class _LyraEditorState extends State<LyraEditor> {
   /// (where the address could not carry them) the settings, then the app hears it.
   void _onReady(LyraReadyInfo info) {
     _page = _PageState.ready;
+    _arriving = false;
     if (widget.licenseKey != null) _send(_controller.setLicenseKey(widget.licenseKey));
     final document = _known ?? LyraData(widget.initialData, widget.format);
     if (document.data case final data?) _send(_controller.setData(data, format: document.format));
-    if (_loaded == null) {
+    if (!_settingsInAddress) {
       if (widget.theme != LyraTheme.auto) _send(_controller.setTheme(widget.theme));
       if (widget.readOnly) _send(_controller.setReadOnly(true));
       final language = widget.language;
@@ -407,6 +455,8 @@ class _LyraEditorState extends State<LyraEditor> {
     super.didUpdateWidget(old);
     if (!identical(old.controller ?? _ownController, widget.controller ?? _ownController)) {
       final previous = old.controller ?? _ownController!;
+      final sameDocument = _sameJson(old.initialData, widget.initialData);
+      final kept = sameDocument && _controller.takeOver(previous, _channel, _handlers());
       previous.removeListener(_onControllerChanged);
       previous.disconnect(_channel);
       if (old.controller == null && widget.controller != null) {
@@ -414,12 +464,15 @@ class _LyraEditorState extends State<LyraEditor> {
         _ownController = null;
       }
       _controller.addListener(_onControllerChanged);
-      // Another controller drives another document: the page shown says nothing to it, and the new one starts anew.
-      _stale = true;
-      _known = null;
-      _controller.connect(_channel, _handlers());
-      unawaited(_load());
-      return;
+      if (!kept) {
+        // Another document, or another editor has the previous controller by now: the page shown says nothing to the new
+        // one, and is loaded again.
+        _stale = true;
+        if (!sameDocument) _known = null;
+        _controller.connect(_channel, _handlers());
+        unawaited(_load());
+        return;
+      }
     }
     // Another editor has the controller by now.
     if (!_connected) return;
@@ -487,8 +540,11 @@ class _LyraEditorState extends State<LyraEditor> {
   @override
   Widget build(BuildContext context) {
     Widget view = Focus(focusNode: _focus, child: WebViewWidget(controller: _webView));
-    final height = _controller.contentHeight;
-    if (widget.growWithContent && height != null) view = SizedBox(height: height, child: view);
+    if (widget.growWithContent) {
+      // The same widgets before and after the height is known, so the WebView stays in place.
+      final height = _controller.contentHeight;
+      view = LimitedBox(maxHeight: height ?? _heightUntilKnown, child: SizedBox(height: height, child: view));
+    }
     final label = widget.label?.trim();
     return Semantics(container: true, label: label == null || label.isEmpty ? null : label, child: view);
   }

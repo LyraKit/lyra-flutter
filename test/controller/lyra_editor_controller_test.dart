@@ -415,6 +415,57 @@ void main() {
     });
   });
 
+  group('taking over from another controller', () {
+    late LyraEditorController next;
+
+    setUp(() => next = LyraEditorController());
+    tearDown(() => next.dispose());
+
+    test('gives its page, state and open requests, and the page watches what it did', () async {
+      controller.connect(channel, const LyraHandlers());
+      controller.receive(readyEvent());
+      controller.watchCommands(['bold']).ignore();
+      controller.receive(ok('n1', {'commands': {'bold': {'enabled': true, 'active': false}}}));
+      await settle();
+      final reading = controller.getData();
+      await settle();
+      final waiting = next.execute('bold');
+      final documents = <Object?>[];
+      expect(next.takeOver(controller, channel, LyraHandlers(onDocument: (document) => documents.add(document.data), onError: errors.add)), isTrue);
+      expect(controller.isReady, isFalse);
+      expect(next.isReady, isTrue);
+      expect(next.commands.keys, ['bold']);
+      expect(next.contentHeight, 120);
+      expect(channel.last, containsPair('id', 'n3'));
+      next.receive(ok('n2', {'data': {'type': 'doc'}, 'format': 'json'}));
+      next.receive(ok('n3', {'done': true}));
+      expect((await reading).data, {'type': 'doc'});
+      expect(await waiting, isTrue);
+      expect(documents, [{'type': 'doc'}]);
+      expect(errors, isEmpty);
+      // A page that starts again is asked for the same commands.
+      next.connect(channel, const LyraHandlers());
+      next.receive(readyEvent());
+      expect(channel.last, containsPair('params', {'commands': ['bold']}));
+    });
+
+    test('of a page that can\'t be loaded fails the requests that wait', () async {
+      controller.connect(channel, const LyraHandlers());
+      controller.fail(channel, const LyraBridgeError(LyraErrorCode.failed, 'no page'));
+      final waiting = expectLater(next.getData(), throwsA(isA<LyraBridgeError>().having((e) => e.message, 'message', 'no page')));
+      expect(next.takeOver(controller, channel, const LyraHandlers()), isTrue);
+      await waiting;
+    });
+
+    test('changes nothing when that one drives another page', () {
+      controller.connect(channel, const LyraHandlers());
+      controller.receive(readyEvent());
+      expect(next.takeOver(controller, FakeChannel(), const LyraHandlers()), isFalse);
+      expect(controller.isReady, isTrue);
+      expect(next.isReady, isFalse);
+    });
+  });
+
   group('the page\'s requests', () {
     test('pickImage is answered from onPickImage', () async {
       LyraPickOptions? asked;

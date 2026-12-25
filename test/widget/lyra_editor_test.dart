@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lyra_editor/lyra_editor.dart';
+import 'package:webview_flutter/webview_flutter.dart' show WebViewWidget;
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
 import '../support/fake_webview_platform.dart';
@@ -122,22 +124,25 @@ void main() {
       expect(saved, ['B: B edited']);
     });
 
-    testWidgets('that an editor gets instead of another hears nothing from the page loaded before', (tester) async {
+    testWidgets('that an editor gets with another document hears nothing from the page loaded before', (tester) async {
       final first = LyraEditorController();
       addTearDown(first.dispose);
       final saved = <String>[];
       Widget editor(String id, LyraEditorController controller) =>
-          LyraEditor(hostPage: page, controller: controller, onChanged: (change) => saved.add('$id: ${change.data}'));
+          LyraEditor(hostPage: page, controller: controller, initialData: {'type': 'doc', 'id': id}, onChanged: (change) => saved.add('$id: ${change.data}'));
       await tester.pumpWidget(editor('A', first));
       await tester.pump();
       platform.webView.ready();
       await tester.pumpWidget(editor('B', controller));
       platform.webView.event('change', {'source': 'input', 'empty': false, 'data': 'A edited'});
       expect(saved, isEmpty);
+      expect(platform.webView.loads, hasLength(2));
       platform.webView
         ..ready()
         ..event('change', {'source': 'input', 'empty': false, 'data': 'B edited'});
       expect(saved, ['B: B edited']);
+      await tester.pump();
+      expect(platform.webView.requests.last['params'], {'data': {'type': 'doc', 'id': 'B'}, 'format': 'json'});
     });
 
     testWidgets('gives the WebView the focus a text field had', (tester) async {
@@ -235,6 +240,156 @@ void main() {
       await tester.pump();
       expect(errors.single.message, contains('lyra-webview-host.js'));
       await expectFailed(controller.getData(), 'lyra-webview-host.js');
+    });
+  });
+
+  testWidgets('a page that can not be loaded after a change of the widget is reported', (tester) async {
+    final errors = <LyraBridgeError>[];
+    Widget editor(LyraHostPage page) => LyraEditor(hostPage: page, onError: errors.add);
+    await tester.pumpWidget(editor(page));
+    await tester.pump();
+    platform.webView
+      ..ready()
+      ..results['getData'] = {'data': {'type': 'doc'}, 'format': 'json'}
+      ..loadError = Exception('no such asset');
+    await tester.pumpWidget(editor(const LyraHostPage.asset('assets/missing.html')));
+    await tester.pump();
+    expect(errors.single.message, contains('could not be loaded: Exception: no such asset'));
+  });
+
+  testWidgets('an editor that is gone reports nothing of the requests it had made', (tester) async {
+    final errors = <LyraBridgeError>[];
+    await tester.pumpWidget(LyraEditor(hostPage: page, initialData: const {'type': 'doc'}, onError: errors.add));
+    await tester.pump();
+    platform.webView
+      ..silent.add('setData')
+      ..ready();
+    await tester.pump();
+    expect(platform.webView.requests.single['method'], 'setData');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(errors, isEmpty);
+  });
+
+  group('an editor that grows with its content', () {
+    /// Shows one in the app's own scroll view.
+    Future<FakeWebView> open(WidgetTester tester) async {
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: SingleChildScrollView(child: LyraEditor(hostPage: page, growWithContent: true)),
+      ));
+      await tester.pump();
+      return platform.webView;
+    }
+
+    testWidgets('has a height in a scroll view before the page tells its own', (tester) async {
+      final web = await open(tester);
+      expect(tester.takeException(), isNull);
+      expect(tester.getSize(find.byType(LyraEditor)), const Size(800, 200));
+      final view = tester.element(find.byType(WebViewWidget));
+      web.ready(height: 120);
+      await tester.pump();
+      expect(tester.element(find.byType(WebViewWidget)), same(view));
+      expect(tester.getSize(find.byType(LyraEditor)), const Size(800, 120));
+      web.event('height', {'height': 900});
+      await tester.pump();
+      expect(tester.getSize(find.byType(LyraEditor)), const Size(800, 900));
+    });
+  });
+
+  group('the WebView', () {
+    late List<Uri> links;
+
+    setUp(() => links = []);
+
+    /// Shows an editor whose host page is at [url], and collects the links followed.
+    Future<FakeWebView> open(WidgetTester tester, String url, {LyraTheme theme = LyraTheme.auto}) async {
+      await tester.pumpWidget(LyraEditor(hostPage: LyraHostPage.url(Uri.parse(url)), language: 'nl', theme: theme, onOpenLink: links.add));
+      await tester.pump();
+      return platform.webView;
+    }
+
+    for (final mainFrame in [true, false]) {
+      testWidgets('gives a followed link to the app ${mainFrame ? '' : 'also when it asks for a new window'}'.trim(), (tester) async {
+        final web = (await open(tester, 'https://app.acme.test/lyra/'))
+          ..ready()
+          ..finish();
+        expect(await web.navigate('https://example.com/', mainFrame: mainFrame), NavigationDecision.prevent);
+        expect(links, [Uri.parse('https://example.com/')]);
+        // iOS has no address for some.
+        expect(await web.navigate('', mainFrame: mainFrame), NavigationDecision.prevent);
+        expect(links, hasLength(1));
+      });
+    }
+
+    testWidgets('loads a host page whose address it writes in another way', (tester) async {
+      final web = await open(tester, 'https://app.acme.test');
+      expect(web.loads.single.toString(), 'https://app.acme.test?lang=nl');
+      expect(await web.navigate('https://app.acme.test/?lang=nl'), NavigationDecision.navigate);
+      web
+        ..ready()
+        ..finish();
+      expect(await web.navigate('https://app.acme.test/?lang=nl#top'), NavigationDecision.navigate);
+      expect(links, isEmpty);
+      expect(await web.navigate('https://app.acme.test/?lang=en'), NavigationDecision.prevent);
+      expect(links, hasLength(1));
+    });
+
+    testWidgets('follows its server to another address while the page loads, not later', (tester) async {
+      const moved = 'https://app.acme.test/lyra/?lang=nl&theme=dark';
+      final web = (await open(tester, 'https://app.acme.test/lyra/index.html', theme: LyraTheme.dark))..start();
+      expect(await web.navigate(moved), NavigationDecision.navigate);
+      web
+        // The end of the load that was left.
+        ..finish()
+        ..start();
+      expect(await web.navigate('https://www.acme.test/lyra/?lang=nl&theme=dark'), NavigationDecision.navigate);
+      web.finish('https://www.acme.test/lyra/?lang=nl&theme=dark');
+      expect(await web.navigate('https://example.com/'), NavigationDecision.prevent);
+      expect(await web.navigate(moved), NavigationDecision.prevent);
+      expect(await web.navigate('https://www.acme.test/lyra/?lang=nl&theme=dark#top'), NavigationDecision.navigate);
+      expect(links, hasLength(2));
+      web.ready();
+      await tester.pump();
+      expect(web.requests, isEmpty);
+    });
+
+    testWidgets('gives the page the settings its server left out of the address', (tester) async {
+      final web = await open(tester, 'https://app.acme.test/lyra/index.html', theme: LyraTheme.dark);
+      expect(await web.navigate('https://app.acme.test/lyra/'), NavigationDecision.navigate);
+      web.ready();
+      await tester.pump();
+      expect(web.requests.map((request) => request['method']), ['setTheme', 'setLocale']);
+    });
+
+    testWidgets('on iOS shows an asset page and nothing else', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        await tester.pumpWidget(LyraEditor(hostPage: const LyraHostPage.asset('assets/lyra/index.html'), readOnly: true, onOpenLink: links.add));
+        await tester.pump();
+        final web = platform.webView;
+        const file = 'file:///private/var/App.app/Frameworks/App.framework/flutter_assets/assets/lyra/index.html';
+        expect(await web.navigate(file), NavigationDecision.navigate);
+        web.ready();
+        await tester.pump();
+        // An asset page's address can't carry the settings here.
+        expect(web.requests.single, containsPair('method', 'setReadOnly'));
+        expect(await web.navigate('https://example.com/', mainFrame: false), NavigationDecision.prevent);
+        expect(links, hasLength(1));
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    testWidgets('on Android gets an asset page with its settings in the address', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        await tester.pumpWidget(const LyraEditor(hostPage: LyraHostPage.asset('assets/lyra/index.html'), readOnly: true));
+        await tester.pump();
+        expect(platform.webView.loads.single.toString(), 'file:///android_asset/flutter_assets/assets/lyra/index.html?readonly=1');
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
     });
   });
 
@@ -336,5 +491,133 @@ void main() {
       expect(errors.single.message, contains('not loaded again'));
       expect(web.loads, hasLength(1));
     });
+
+    testWidgets('goes back in the format it was read in, however often the format changed since', (tester) async {
+      final web = (await open(tester))..ready();
+      await tester.pump();
+      web.results['getData'] = {'data': typed, 'format': 'json'};
+      await open(tester, format: LyraFormat.html);
+      await open(tester);
+      await open(tester, format: LyraFormat.html);
+      web.ready();
+      await tester.pump();
+      expect(given(web), {'data': typed, 'format': 'json'});
+      expect(errors, isEmpty);
+    });
+
+    group('stays in the page when the editor gets another controller', () {
+      const change = {'source': 'input', 'empty': false, 'data': typed};
+
+      /// Shows an editor of the same document, driven by [controller].
+      Future<FakeWebView> drive(WidgetTester tester, LyraEditorController? controller, {List<Object?>? changes, String? language}) async {
+        await tester.pumpWidget(LyraEditor(
+          hostPage: page,
+          controller: controller,
+          // An equal document each time, not the same object.
+          initialData: {'type': 'doc', 'content': <Object?>[]},
+          language: language,
+          onChanged: (change) => changes?.add(change.data),
+          onError: errors.add,
+        ));
+        await tester.pump();
+        return platform.webView;
+      }
+
+      testWidgets('which is ready, with its commands, focus and height', (tester) async {
+        final first = LyraEditorController();
+        addTearDown(first.dispose);
+        final web = (await drive(tester, first))..ready(height: 120);
+        await tester.pump();
+        web
+          ..event('focus', {'focused': true})
+          ..event('commandState', {'commands': {'bold': {'enabled': true, 'active': true}}});
+        var heard = 0;
+        controller.addListener(() => heard++);
+        final early = controller.execute('bold');
+        final changes = <Object?>[];
+        await drive(tester, controller, changes: changes, language: 'nl');
+        expect(web.loads, hasLength(1));
+        expect(first.isReady, isFalse);
+        expect(controller.isReady, isTrue);
+        expect(controller.hasFocus, isTrue);
+        expect(controller.contentHeight, 120);
+        expect(controller.commands['bold']!.active, isTrue);
+        expect(heard, 1);
+        await early;
+        expect(web.requests.map((request) => request['method']), ['setData', 'execute', 'setLocale']);
+        // An edit that was still on its way reaches the app.
+        web.event('change', change);
+        expect(changes, [typed]);
+        expect(errors, isEmpty);
+      });
+
+      testWidgets('instead of its own, or its own again', (tester) async {
+        final web = (await drive(tester, null))..ready();
+        await tester.pump();
+        web.event('change', change);
+        await drive(tester, controller);
+        expect(controller.isReady, isTrue);
+        await drive(tester, null);
+        expect(web.loads, hasLength(1));
+        // The page's process ends: it gets the document as last typed.
+        end(web);
+        web.ready();
+        await tester.pump();
+        expect(given(web), {'data': typed, 'format': 'json'});
+      });
+
+      testWidgets('also when the app disposed the first one already', (tester) async {
+        final first = LyraEditorController();
+        final web = (await drive(tester, first))..ready();
+        await tester.pump();
+        web.event('change', change);
+        first.dispose();
+        await drive(tester, controller);
+        expect(web.loads, hasLength(1));
+        expect(controller.isReady, isTrue);
+        controller.execute('bold').ignore();
+        expect(web.requests.map((request) => request['id']).toSet(), hasLength(web.requests.length));
+      });
+
+      testWidgets('while it loads, and while it answers', (tester) async {
+        final first = LyraEditorController();
+        addTearDown(first.dispose);
+        final web = await drive(tester, first);
+        await drive(tester, controller);
+        web.ready();
+        await tester.pump();
+        expect(web.requests.single['method'], 'setData');
+        web.silent.add('getData');
+        final reading = controller.getData();
+        await drive(tester, first);
+        web.answer('getData', {'data': typed, 'format': 'json'});
+        expect((await reading).data, typed);
+        expect(web.loads, hasLength(1));
+        expect(errors, isEmpty);
+      });
+
+      testWidgets('and is loaded again as last known when another editor took the first controller', (tester) async {
+        final first = LyraEditorController();
+        addTearDown(first.dispose);
+        final web = (await drive(tester, first))..ready();
+        await tester.pump();
+        web.event('change', change);
+        first.connect(FakeChannel(), const LyraHandlers());
+        await drive(tester, controller);
+        expect(web.loads, hasLength(2));
+        web.ready();
+        await tester.pump();
+        expect(given(web), {'data': typed, 'format': 'json'});
+      });
+    });
   });
+}
+
+/// The channel of an editor elsewhere, which takes everything and answers nothing.
+class FakeChannel implements LyraChannel {
+  @override
+  Future<void> send(String message) async {}
+
+  @override
+  Future<void> focus() async {}
 }

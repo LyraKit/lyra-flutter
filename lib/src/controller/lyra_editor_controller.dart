@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
@@ -92,7 +93,7 @@ class LyraEditorController extends ChangeNotifier {
   /// The number of the last request id (`n1`, `n2`…).
   int _lastId = 0;
 
-  /// Whether the connected page has said `ready`.
+  /// Whether the connected page has said `ready`; stays when the controller is disposed, for [takeOver].
   bool _ready = false;
 
   /// Whether [dispose] was called.
@@ -117,7 +118,7 @@ class LyraEditorController extends ChangeNotifier {
   double? _height;
 
   /// Whether the page is connected and ready: requests go straight to it.
-  bool get isReady => _ready;
+  bool get isReady => _ready && !_disposed;
 
   /// What the page said when it became ready, or null before.
   LyraReadyInfo? get readyInfo => _readyInfo;
@@ -126,7 +127,7 @@ class LyraEditorController extends ChangeNotifier {
   Map<String, LyraCommandState> get commands => _commands;
 
   /// Whether the editor has focus.
-  bool get hasFocus => _focused;
+  bool get hasFocus => _focused && !_disposed;
 
   /// The editor's height in CSS pixels, once known.
   double? get contentHeight => _height;
@@ -267,6 +268,34 @@ class LyraEditorController extends ChangeNotifier {
     _notReady();
   }
 
+  /// Takes over the page [previous] drives through [channel], as it is: with its command states, focus and height, and
+  /// the requests it has yet to answer. The page is not loaded again, and `onReady` not called again. [previous] may be
+  /// disposed already. False, with nothing changed, when it drives another page by now.
+  bool takeOver(LyraEditorController previous, LyraChannel channel, LyraHandlers handlers) {
+    if (_disposed || !identical(previous._channel, channel)) return false;
+    connect(channel, handlers);
+    _sent.addAll(previous._sent);
+    previous._sent.clear();
+    // The page answers by id: go on counting after the ids it may still answer.
+    _lastId = max(_lastId, previous._lastId);
+    _ready = previous._ready;
+    _focused = previous._focused;
+    _readyInfo = previous._readyInfo;
+    _commands = previous._commands;
+    _height = previous._height;
+    if (_watched.isEmpty) _watched = previous._watched;
+    final failure = previous._failure;
+    previous.disconnect(channel);
+    if (failure != null) {
+      fail(channel, failure);
+    } else if (_ready) {
+      _watchAgain();
+      _sendQueued();
+      _notifySoon();
+    }
+    return true;
+  }
+
   /// Replaces the handlers (the widget was rebuilt with other callbacks). A disposed controller takes none.
   void updateHandlers(LyraHandlers handlers) {
     if (!_disposed) _handlers = handlers;
@@ -300,15 +329,31 @@ class LyraEditorController extends ChangeNotifier {
     _notReady();
   }
 
-  /// The page is not ready or focused any more. Listeners hear it right after: the widget connects and disconnects while
-  /// Flutter builds, when they may not rebuild.
+  /// The page is not ready or focused any more.
   void _notReady() {
     if (!_ready && !_focused) return;
     _ready = false;
     _focused = false;
-    scheduleMicrotask(() {
-      if (!_disposed) notifyListeners();
-    });
+    _notifySoon();
+  }
+
+  /// Tells the listeners right after: the widget connects and disconnects while Flutter builds, when they may not
+  /// rebuild.
+  void _notifySoon() => scheduleMicrotask(() {
+        if (!_disposed) notifyListeners();
+      });
+
+  /// Asks a ready page for the watched commands, unless it watches them already or a waiting request asks it.
+  void _watchAgain() {
+    if (_watched.isEmpty || _queue.any((pending) => pending.method == 'watchCommands') || _sameNames(_commands.keys, _watched)) return;
+    unawaited(watchCommands(_watched).then((_) {}, onError: _reportAny));
+  }
+
+  /// Sends a ready page the requests that waited for it, in order.
+  void _sendQueued() {
+    while (_queue.isNotEmpty && _ready && _channel != null) {
+      _send(_queue.removeFirst());
+    }
   }
 
   /// Fails every request sent to the page (not the queued ones) with `destroyed`.
@@ -381,13 +426,9 @@ class LyraEditorController extends ChangeNotifier {
         _commands = Map.unmodifiable(info.commands);
         _height = info.height ?? _height;
         // A reloaded page forgets what was watched.
-        if (_watched.isNotEmpty && !_queue.any((pending) => pending.method == 'watchCommands') && !_sameNames(info.commands.keys, _watched)) {
-          unawaited(watchCommands(_watched).then((_) {}, onError: _reportAny));
-        }
+        _watchAgain();
         _handlers.onReady?.call(info);
-        while (_queue.isNotEmpty && _ready && _channel != null) {
-          _send(_queue.removeFirst());
-        }
+        _sendQueued();
         notifyListeners();
       case 'change':
         final change = LyraChange.fromJson(event.data);
@@ -556,10 +597,8 @@ class LyraEditorController extends ChangeNotifier {
     for (final pending in all) {
       pending.fail(const LyraBridgeError(LyraErrorCode.destroyed, 'The controller was disposed'));
     }
-    _channel = null;
+    // The channel and the page's state stay, for the controller that takes over from this one ([takeOver]).
     _handlers = const LyraHandlers();
-    _ready = false;
-    _focused = false;
     super.dispose();
   }
 }

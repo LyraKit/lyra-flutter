@@ -51,7 +51,8 @@ final data = await controller.getData();
 
 Requests made before the page is ready wait for it. Every request fails with a `LyraBridgeError` (`timeout`,
 `destroyed`, or the page's own error code); nothing the page sends is thrown into the app: malformed messages go to
-`onError`. The WebView never leaves the host page: a followed link goes to `onOpenLink`.
+`onError`. The WebView never leaves the host page: a followed link goes to `onOpenLink`. A host page served by URL may
+redirect while it loads.
 
 A host page that can't be loaded (a file not listed in the assets, no network, a server that answers with an error) goes
 to `onError` too, and requests then fail at once. To try again, show the editor with another `key`. When iOS ends the
@@ -59,7 +60,8 @@ page's process to free memory, the editor loads it again with the last known doc
 
 A controller drives one editor at a time. Changes come a moment after the typing, so when your app replaces an editor
 (another note, another `key`) or removes it, read the document with `getData()` first: a change that was still waiting is
-not delivered to an editor that is gone.
+not delivered to an editor that is gone. An editor that only gets another controller keeps its page and what was typed;
+with another controller and another `initialData` it starts anew with that.
 
 Pictures given as bytes (`LyraImage.bytes`) may have 10 MiB each and about 15 MiB together. When the user may pick several
 photos, store them first and return them as `LyraImage.asset`.
@@ -72,6 +74,9 @@ A toolbar of your own: `controller.watchCommands(['bold', 'italic'])`, then buil
 `label` as its name and `active` / `enabled` as its state (`Semantics(toggled:, enabled:, onTap:)`), and leave focus on the
 button after it runs. `controller.focus()` brings the user back to the text: it takes the focus from your own text field
 and opens the on-screen keyboard for the editor.
+
+`growWithContent` gives the widget the editor's height, for an editor in your app's own scroll view. Until the page tells its
+height, the widget is 200 high there.
 
 ## Status
 
@@ -95,3 +100,7 @@ cd example/android
 ```
 
 The protocol and the platforms' examples: [WebView bridge](https://docs.lyrakit.dev/webview/).
+
+## Licence
+
+Lyra is commercial software: see [LICENSE](LICENSE), in this folder.
