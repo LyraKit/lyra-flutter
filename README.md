@@ -51,6 +51,9 @@ Requests made before the page is ready wait for it. Every request fails with a `
 `destroyed`, or the page's own error code); nothing the page sends is thrown into the app: malformed messages go to
 `onError`. The WebView never leaves the host page: a followed link goes to `onOpenLink`.
 
+`licenseKey` takes your licence key. An asset page (`LyraHostPage.asset`) has no host and needs none; a page served by URL
+needs a key that lists the URL's host.
+
 A toolbar of your own: `controller.watchCommands(['bold', 'italic'])`, then build buttons from
 `controller.commands` (a `ChangeNotifier`, so a `ListenableBuilder` rebuilds them). Give each button the command's
 `label` as its name and `active` / `enabled` as its state (`Semantics(toggled:, enabled:)`), and leave focus on the

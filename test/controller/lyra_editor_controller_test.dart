@@ -130,12 +130,16 @@ void main() {
       unawaited(controller.setReadOnly(true).catchError((_) {}));
       unawaited(controller.setTheme(LyraTheme.dark).catchError((_) {}));
       unawaited(controller.setLocale('nl').catchError((_) {}));
+      unawaited(controller.setLicenseKey('LYRA-1.a.b').catchError((_) {}));
+      unawaited(controller.setLicenseKey(null).catchError((_) {}));
       unawaited(controller.insertImages([const LyraImage.asset('photos/1', url: 'https://x.test/1.png')]).catchError((_) => 0));
       await settle();
       expect(channel.sent.map((m) => [m['method'], m['params']]), [
         ['setReadOnly', {'readOnly': true}],
         ['setTheme', {'theme': 'dark'}],
         ['setLocale', {'language': 'nl'}],
+        ['setLicenseKey', {'key': 'LYRA-1.a.b'}],
+        ['setLicenseKey', {'key': null}],
         ['insertImage', {'images': [{'assetId': 'photos/1', 'url': 'https://x.test/1.png'}]}],
       ]);
     });

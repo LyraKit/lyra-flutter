@@ -165,6 +165,10 @@ class LyraEditorController extends ChangeNotifier {
   /// Sets the editor's language (`en`, `nl`…): the editor is rebuilt in it with its content, and command labels follow.
   Future<void> setLocale(String language) => _request('setLocale', {'language': language});
 
+  /// Sets the Lyra licence key (null for none), for a page on a real host. `LyraEditor` sends its `licenseKey` itself, to
+  /// every page it loads. The page checks the key itself, and never sends it anywhere.
+  Future<void> setLicenseKey(String? key) => _request('setLicenseKey', {'key': key});
+
   /// Inserts [images] at the selection; returns how many went in (pictures of a type the editor doesn't accept are
   /// left out).
   Future<int> insertImages(List<LyraImage> images) async {

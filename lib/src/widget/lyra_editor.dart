@@ -19,8 +19,8 @@ const String lyraChannelName = 'LyraNative';
 /// A Lyra editor: the WebView bridge's host page in a WebView, driven through [controller].
 ///
 /// Give it the host page ([hostPage]) and, optionally, a [controller] to read and set the document and run commands
-/// from a native toolbar. [readOnly], [theme] and [language] can change after the first build: they are sent to the
-/// editor without reloading it. The WebView never leaves the host page: links open through [onOpenLink].
+/// from a native toolbar. [readOnly], [theme], [language] and [licenseKey] can change after the first build: they are
+/// sent to the editor without reloading it. The WebView never leaves the host page: links open through [onOpenLink].
 class LyraEditor extends StatefulWidget {
   /// An editor showing [hostPage].
   const LyraEditor({
@@ -32,6 +32,7 @@ class LyraEditor extends StatefulWidget {
     this.readOnly = false,
     this.theme = LyraTheme.auto,
     this.language,
+    this.licenseKey,
     this.label,
     this.showToolbar = true,
     this.growWithContent = false,
@@ -69,6 +70,10 @@ class LyraEditor extends StatefulWidget {
 
   /// The editor's language (`en`, `nl`…), or null for English.
   final String? language;
+
+  /// The Lyra licence key (`LYRA-1.…`), or null for none. An asset page has no host and needs none; a page served by URL
+  /// needs a key that lists the URL's host. The page checks the key itself.
+  final String? licenseKey;
 
   /// The editing area's accessible name, also the WebView's name in the app's semantics tree. Changing it reloads
   /// the page.
@@ -219,9 +224,10 @@ class _LyraEditorState extends State<LyraEditor> {
         onResolveAsset: widget.onResolveAsset,
       );
 
-  /// The page is ready: the initial document goes first, then (where the address could not carry them) the settings,
+  /// The page is ready: the licence key and the initial document go first, then (where the address could not carry them) the settings,
   /// then the app hears it.
   void _onReady(LyraReadyInfo info) {
+    if (widget.licenseKey != null) _send(_controller.setLicenseKey(widget.licenseKey));
     // After a reload the document the old page had, else the initial one.
     final data = _carried ?? widget.initialData;
     _carried = null;
@@ -278,6 +284,8 @@ class _LyraEditorState extends State<LyraEditor> {
     }
     if (old.readOnly != widget.readOnly) _send(_controller.setReadOnly(widget.readOnly));
     if (old.theme != widget.theme) _send(_controller.setTheme(widget.theme));
+    // A page that is not ready yet gets the key when it is.
+    if (old.licenseKey != widget.licenseKey && _controller.isReady) _send(_controller.setLicenseKey(widget.licenseKey));
     // Null is the editor's default language, English.
     if (old.language != widget.language) _send(_controller.setLocale(widget.language ?? 'en'));
   }
