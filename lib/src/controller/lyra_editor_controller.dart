@@ -330,11 +330,10 @@ class LyraEditorController extends ChangeNotifier {
         final data = event.data;
         final focused = data is Map<String, Object?> ? data['focused'] : null;
         if (focused is! bool) return malformed();
+        final changed = focused != _focused;
+        _focused = focused;
         _handlers.onFocusChanged?.call(focused);
-        if (focused != _focused) {
-          _focused = focused;
-          notifyListeners();
-        }
+        if (changed) notifyListeners();
       case 'height':
         final data = event.data;
         final height = data is Map<String, Object?> ? data['height'] : null;
@@ -477,6 +476,9 @@ class LyraEditorController extends ChangeNotifier {
       pending.fail(const LyraBridgeError(LyraErrorCode.destroyed, 'The controller was disposed'));
     }
     _channel = null;
+    _handlers = const LyraHandlers();
+    _ready = false;
+    _focused = false;
     super.dispose();
   }
 }

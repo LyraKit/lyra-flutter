@@ -237,6 +237,25 @@ void main() {
       expect(notified, 3);
     });
 
+    test('hasFocus is already the new value in onFocusChanged', () {
+      final seen = <(bool, bool)>[];
+      connect(LyraHandlers(onFocusChanged: (focused) => seen.add((focused, controller.hasFocus))));
+      controller.receive(readyEvent());
+      controller.receive(event('focus', {'focused': true}));
+      controller.receive(event('focus', {'focused': false}));
+      expect(seen, [(true, true), (false, false)]);
+    });
+
+    test('nothing is ready or focused after dispose', () {
+      final disposed = LyraEditorController();
+      disposed.connect(channel, const LyraHandlers());
+      disposed.receive(readyEvent());
+      disposed.receive(event('focus', {'focused': true}));
+      expect((disposed.isReady, disposed.hasFocus), (true, true));
+      disposed.dispose();
+      expect((disposed.isReady, disposed.hasFocus), (false, false));
+    });
+
     test('commandState updates commands and notifies only on a change', () async {
       var notified = 0;
       connect();
