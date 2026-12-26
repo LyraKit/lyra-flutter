@@ -1,6 +1,6 @@
 name: lyra_editor
 description: "The Lyra editor in a Flutter app: a LyraEditor widget over the Lyra WebView bridge, with its value, changes, read-only, theme, commands and the app's own photo picker."
-version: 0.86.0
+version: 0.87.0
 # Not on pub.dev: customers get the package from us and depend on it by path.
 publish_to: none
 
