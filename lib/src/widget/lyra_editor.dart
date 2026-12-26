@@ -161,13 +161,16 @@ const Set<int> _cancelledCodes = {-999, 102};
 const double _heightUntilKnown = 200;
 
 /// Whether [a] and [b] are the same JSON value, however deep.
-bool _sameJson(Object? a, Object? b) => switch ((a, b)) {
-      _ when identical(a, b) => true,
-      (Map<Object?, Object?> a, Map<Object?, Object?> b) =>
-        a.length == b.length && a.entries.every((entry) => b.containsKey(entry.key) && _sameJson(entry.value, b[entry.key])),
-      (List<Object?> a, List<Object?> b) => a.length == b.length && a.indexed.every((item) => _sameJson(item.$2, b[item.$1])),
-      _ => a == b,
-    };
+bool _sameJson(Object? a, Object? b) {
+  if (identical(a, b)) return true;
+  if (a is Map<Object?, Object?> && b is Map<Object?, Object?>) {
+    return a.length == b.length && a.entries.every((entry) => b.containsKey(entry.key) && _sameJson(entry.value, b[entry.key]));
+  }
+  if (a is List<Object?> && b is List<Object?>) {
+    return a.length == b.length && a.indexed.every((item) => _sameJson(item.$2, b[item.$1]));
+  }
+  return a == b;
+}
 
 /// The state of a [LyraEditor]: the WebView, its channel and the controller's connection.
 class _LyraEditorState extends State<LyraEditor> {
