@@ -8,13 +8,8 @@ toolbar of your own, and your own photo picker and picture storage. Underneath i
 
 ## Install
 
-The package is not on pub.dev yet: you get it from us, at support@lyrakit.dev. Put its folder next to your app's and
-depend on it by path:
-
-```yaml
-dependencies:
-  lyra_editor:
-    path: ../lyra_editor
+```bash
+flutter pub add lyra_editor
 ```
 
 It has a little native code for Android and iOS, so stop your app and build it again after adding it. An iOS app that uses
