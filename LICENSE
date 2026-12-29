@@ -1,5 +1,5 @@
 Lyra
-Copyright (c) 2026 Stella. All rights reserved.
+Copyright (c) 2026 Timescratch B.V. All rights reserved.
 
 Lyra is proprietary software. The source code in this repository is published for reading, evaluation and
 development; it is not open source, and publishing it grants no licence beyond what this file says.
@@ -10,16 +10,16 @@ You may:
   opened from a file), with or without a licence key;
 - use Lyra on any other site during a 30-day trial started from the Lyra portal.
 
-Everything else needs a licence from Stella: using Lyra on a site after its trial, under the Commercial or Growth plan
-bought in the Lyra portal, or under a written Enterprise agreement. The terms that apply are the ones agreed when the
-licence was bought or signed, and they are at https://lyrakit.dev/licence/.
+Everything else needs a licence from Timescratch B.V.: using Lyra on a site after its trial, under the Commercial or
+Growth plan bought in the Lyra portal, or under a written Enterprise agreement. The terms that apply are the ones
+agreed when the licence was bought or signed, and they are at https://lyrakit.dev/licence/.
 
 Without such a licence you may not:
 - use Lyra in production, or offer it to others as part of a product or service;
 - copy, sell, sublicense or redistribute Lyra or any part of it, changed or not;
 - remove, change or get around Lyra's licence check, its licence notice or the "Made with Lyra" signature;
-- build, run or offer the Lyra services (Lyra Press, Lyra Templates, Lyra Assets, Lyra MCP, the collaboration service
-  and the licence portal, under apps/) or their container images yourself: self-hosting the services needs an Enterprise
+- build, run or offer the Lyra services (Lyra Press, Lyra Templates, Lyra Assets, Lyra MCP and the collaboration
+  service, under apps/) or their container images yourself: self-hosting the services needs an Enterprise
   agreement, which also gives access to their images.
 
 Parts of Lyra keep the notices of what they came from: code adapted from ProseMirror keeps its MIT notice, and the emoji
@@ -27,7 +27,7 @@ data is used under the Unicode License v3 (packages/plugin-emoji/LICENSE-UNICODE
 own licences.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, UNLESS A WRITTEN AGREEMENT WITH
-STELLA SAYS OTHERWISE. IN NO EVENT SHALL STELLA BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE
-SOFTWARE OR ITS USE, EXCEPT AS SUCH AN AGREEMENT PROVIDES.
+TIMESCRATCH B.V. SAYS OTHERWISE. IN NO EVENT SHALL TIMESCRATCH B.V. BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY ARISING FROM THE SOFTWARE OR ITS USE, EXCEPT AS SUCH AN AGREEMENT PROVIDES.
 
 Questions about licences: https://lyrakit.dev/licence/
